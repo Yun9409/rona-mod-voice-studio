@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "id": "rona-mod-voice-studio",
   "name": "보이스 스튜디오",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "tagline": "한국어 음성 복제 · 음성 모델 관리",
   "description": "ElevenLabs 보이스 클로닝 · 보이스 뱅크 관리 · PC 및 온디바이스 한국어 음성 모델 팩 설치 모듈",
   "icon": "mic",
