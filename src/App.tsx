@@ -67,6 +67,7 @@ const STT_OPTIONS: Array<{ value: RonaVoiceSttProvider; label: string }> = [
 
 const TTS_OPTIONS: Array<{ value: RonaVoiceTtsProvider; label: string }> = [
   { value: 'auto_korean_best', label: '자동 최적 한국어 합성' },
+  { value: 'ondevice_zonos3_clone', label: '모바일 ZONOS3-Mini 복제 음성' },
   { value: 'pc_zonos3_clone', label: 'PC ZONOS3-Mini 복제 음성' },
   { value: 'pc_supertonic3_ko', label: 'PC Supertonic-3 한국어' },
   { value: 'pc_external_clone', label: 'PC 외부 복제 서버' },
@@ -264,6 +265,7 @@ export const App: React.FC = () => {
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [playingBankId, setPlayingBankId] = useState<string | null>(null);
   const [androidInstallingId, setAndroidInstallingId] = useState<string | null>(null);
+  const [androidZonosInstalling, setAndroidZonosInstalling] = useState(false);
   const [pcInstalling, setPcInstalling] = useState(false);
 
   const selectedCharacter = useMemo(
@@ -445,7 +447,12 @@ export const App: React.FC = () => {
   }, [syncTheme, refreshAll]);
 
   const pcDownloadRunning = Boolean(status?.pcInstallStatus?.running || catalog?.pcInstallStatus?.running);
-  const androidDownloadRunning = Boolean(status?.androidDownload?.active || androidInstallingId);
+  const androidDownloadRunning = Boolean(
+    status?.androidDownload?.active ||
+      status?.androidZonosDownload?.active ||
+      androidInstallingId ||
+      androidZonosInstalling
+  );
 
   useEffect(() => {
     if (!pcDownloadRunning && !androidDownloadRunning) return;
@@ -460,6 +467,7 @@ export const App: React.FC = () => {
           setCatalog(cat);
           if (!st.pcInstallStatus?.running) setPcInstalling(false);
           if (!st.androidDownload?.active) setAndroidInstallingId(null);
+          if (!st.androidZonosDownload?.active) setAndroidZonosInstalling(false);
         } catch {
           /* ignore transient poll failures */
         }
@@ -667,9 +675,12 @@ export const App: React.FC = () => {
           autoPlayReplies: true,
         });
       }
+      const preferOndeviceZonos = Boolean(
+        status?.isNativeAndroid && !(catalog?.pcAllowed && zonosInstalled)
+      );
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: 'pc_zonos3_clone',
+        ttsProvider: preferOndeviceZonos ? 'ondevice_zonos3_clone' : 'pc_zonos3_clone',
         autoPlayAssistantReplies: true,
       });
       setStaged(null);
@@ -705,15 +716,22 @@ export const App: React.FC = () => {
           autoPlayReplies: true,
         });
       }
+      const preferOndeviceZonos = Boolean(
+        status?.isNativeAndroid && !(catalog?.pcAllowed && zonosInstalled)
+      );
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: 'pc_zonos3_clone',
+        ttsProvider: preferOndeviceZonos ? 'ondevice_zonos3_clone' : 'pc_zonos3_clone',
         autoPlayAssistantReplies: true,
       });
       showToast(
-        selectedCharacter
-          ? `${selectedCharacter.name} 캐릭터와 전역 음성을 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
-          : `전역 음성을 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
+        preferOndeviceZonos
+          ? selectedCharacter
+            ? `${selectedCharacter.name} 캐릭터와 전역 음성을 휴대폰 단독 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
+            : `전역 음성을 휴대폰 단독 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
+          : selectedCharacter
+            ? `${selectedCharacter.name} 캐릭터와 전역 음성을 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
+            : `전역 음성을 "${entry.name}" 무료 복제 보이스로 장착했습니다.`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '복제 보이스 장착에 실패했습니다.', true);
@@ -1099,6 +1117,36 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleInstallAndroidZonos = async () => {
+    if (!window.rona?.voice) return;
+    setAndroidZonosInstalling(true);
+    try {
+      const res = await window.rona.voice.installModel({ target: 'android', modelId: 'zonos3-mini' });
+      if (!res.ok && res.error) {
+        showToast(res.error, true);
+      } else {
+        showToast('모바일 온디바이스 ZONOS3-Mini 무료 복제 모델 설치를 완료했습니다.');
+      }
+      await refreshAll(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '모바일 복제 모델 설치에 실패했습니다.', true);
+    } finally {
+      setAndroidZonosInstalling(false);
+    }
+  };
+
+  const handleCancelAndroidZonos = async () => {
+    if (!window.rona?.voice) return;
+    try {
+      await window.rona.voice.cancelInstall({ target: 'android' });
+      setAndroidZonosInstalling(false);
+      await refreshAll(true);
+      showToast('모바일 복제 모델 다운로드를 취소했습니다.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '다운로드 취소에 실패했습니다.', true);
+    }
+  };
+
   const handleCancelAndroidInstall = async () => {
     if (!window.rona?.voice) return;
     try {
@@ -1130,6 +1178,12 @@ export const App: React.FC = () => {
   const zonosInstalled = Boolean(
     zonosArtifact?.installed ||
       (status?.pcAudioStatus && (status.pcAudioStatus as Record<string, unknown>).zonosReady)
+  );
+  const androidZonosInstalled = Boolean(status?.androidZonosInstalled || status?.androidZonosReady);
+  const androidZonosDl = status?.androidZonosDownload;
+  const androidZonosBusy = Boolean(androidZonosDl?.active || androidZonosInstalling);
+  const cloneEngineReady = Boolean(
+    (catalog?.pcAllowed && zonosInstalled) || (status?.isNativeAndroid && androidZonosInstalled)
   );
   const isPcDesktopMode = !status?.isNativeAndroid && Boolean(pcBankReady || catalog?.pcAllowed);
 
@@ -1340,52 +1394,99 @@ export const App: React.FC = () => {
 
           {/* Clone Engine Status Badge */}
           <div
-            className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
-              catalog?.pcAllowed && zonosInstalled
+            className={`rounded-2xl border p-3.5 space-y-3 ${
+              cloneEngineReady
                 ? 'border-emerald-500/35 bg-emerald-500/10'
-                : 'border-amber-500/35 bg-amber-500/10'
+                : 'border-sky-500/35 bg-sky-500/10'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              {catalog?.pcAllowed && zonosInstalled ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-amber-500 shrink-0" />
-              )}
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-[var(--kora-text)]">
-                  {catalog?.pcAllowed && zonosInstalled
-                    ? 'PC ZONOS3-Mini 복제 엔진 준비됨'
-                    : catalog?.pcAllowed
-                      ? 'PC 연결됨 · ZONOS3-Mini 복제 모델이 아직 설치되지 않았습니다'
-                      : status?.externalCloudIsolated
-                        ? '외부 API 격리 모드에서는 PC 연결이 차단됩니다'
-                        : '기기 단독 실행 중 · 무료 복제 발화를 위해 PC 데스크톱 연결이 필요합니다'}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                {cloneEngineReady ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+                ) : (
+                  <CloudDownload className="w-5 h-5 text-sky-500 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--kora-text)]">
+                    {catalog?.pcAllowed && zonosInstalled
+                      ? 'PC ZONOS3-Mini 복제 엔진 준비됨'
+                      : status?.isNativeAndroid && androidZonosInstalled
+                        ? '휴대폰 단독 ZONOS3-Mini 무료 복제 준비됨'
+                        : status?.isNativeAndroid
+                          ? '모바일 온디바이스 ZONOS3-Mini 무료 복제 모델 설치 필요'
+                          : catalog?.pcAllowed
+                            ? 'PC 연결됨 · ZONOS3-Mini 복제 모델 설치 필요'
+                            : '무료 보이스 복제 엔진을 설치하면 크레딧 없이 발화합니다'}
+                  </div>
+                  <p className="text-[11px] text-[var(--kora-text-secondary)] mt-0.5">
+                    {catalog?.pcAllowed && zonosInstalled
+                      ? '아래 보관함의 WAV 보이스를 장착하면 PC에서 크레딧 소모 없이 즉시 한국어로 복제 발화합니다.'
+                      : status?.isNativeAndroid && androidZonosInstalled
+                        ? 'PC가 꺼져 있어도 휴대폰 혼자 등록한 WAV 목소리로 크레딧 0원 오프라인 복제 발화합니다.'
+                        : status?.isNativeAndroid
+                          ? '약 1.1 GB 모델 3종을 한 번만 받으면 PC 없이 휴대폰 단독으로 무료 음성 복제를 사용할 수 있습니다.'
+                          : catalog?.pcAllowed
+                            ? '오른쪽 원탭 버튼으로 ZONOS3-Mini 모델을 설치하면 바로 무료 복제 음성을 사용할 수 있습니다.'
+                            : 'PC 데스크톱 또는 Android 앱에서 무료 복제 모델을 설치해 사용할 수 있습니다.'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-[var(--kora-text-secondary)] mt-0.5">
-                  {catalog?.pcAllowed && zonosInstalled
-                    ? '아래 보관함의 WAV 보이스를 장착하면 크레딧 소모 없이 즉시 한국어로 복제 발화합니다.'
-                    : catalog?.pcAllowed
-                      ? '오른쪽 원탭 버튼으로 ZONOS3-Mini 모델을 설치하면 바로 무료 복제 음성을 사용할 수 있습니다.'
-                      : 'WAV 샘플 저장과 보관은 기기 단독으로도 가능하며, PC 연결 후 무료 복제 발화가 활성화됩니다.'}
-                </p>
               </div>
+
+              {catalog?.pcAllowed && !zonosInstalled && zonosArtifact && (
+                <button
+                  type="button"
+                  disabled={Boolean(pcInstallStatus?.running) || pcInstalling}
+                  onClick={() => void handleInstallPc([zonosArtifact.id])}
+                  className="kora-btn-primary min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  {pcInstallStatus?.running || pcInstalling ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>원탭 모델 설치</span>
+                </button>
+              )}
+
+              {status?.isNativeAndroid && !androidZonosInstalled && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {androidZonosBusy ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelAndroidZonos()}
+                      className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>취소</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleInstallAndroidZonos()}
+                      className="kora-btn-primary min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>모바일 복제 모델 설치 · 약 1.1 GB</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            {catalog?.pcAllowed && !zonosInstalled && zonosArtifact && (
-              <button
-                type="button"
-                disabled={Boolean(pcInstallStatus?.running) || pcInstalling}
-                onClick={() => void handleInstallPc([zonosArtifact.id])}
-                className="kora-btn-primary min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-              >
-                {pcInstallStatus?.running || pcInstalling ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                <span>원탭 모델 설치</span>
-              </button>
+            {status?.isNativeAndroid && androidZonosBusy && (
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-[11px] font-medium text-[var(--kora-text-secondary)]">
+                  <span className="truncate">{androidZonosDl?.phase || 'ZONOS3-Mini 모델 파일 다운로드 중...'}</span>
+                  <span className="tabular-nums shrink-0">{Math.round(androidZonosDl?.percent ?? 0)}%</span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-950/10 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-sky-500 transition-all duration-300"
+                    style={{ width: `${Math.max(4, Math.min(100, Math.round(androidZonosDl?.percent ?? 4)))}%` }}
+                  />
+                </div>
+              </div>
             )}
           </div>
 
@@ -1551,7 +1652,8 @@ export const App: React.FC = () => {
                 {allBankVoices.map((entry) => {
                   const key = `${entry.source}:${entry.id}`;
                   const isEquipped =
-                    routing.ttsProvider === 'pc_zonos3_clone' &&
+                    (routing.ttsProvider === 'pc_zonos3_clone' ||
+                      routing.ttsProvider === 'ondevice_zonos3_clone') &&
                     ((entry.source === 'pc' && activeProfile.voiceBankId === entry.id) ||
                       (entry.source === 'local' && activeProfile.localVoiceBlobId === entry.id));
                   const displayedPath = exportedPathMap[key] || entry.savedFilePath || '';
