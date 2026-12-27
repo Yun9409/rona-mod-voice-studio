@@ -2478,6 +2478,7 @@ export interface RonaSdk {
       error?: string;
     }>;
     deleteVoice: (voiceId: string | { voiceId: string; target?: 'local' | 'pc' | 'both' }) => Promise<{ ok: boolean; error?: string }>;
+    renameVoice?: (payload: { voiceId: string; name: string }) => Promise<{ ok: boolean; voiceId?: string; name?: string; error?: string }>;
     listElevenLabsVoices: (params?: {
       apiKey?: string;
       forceRefresh?: boolean;
