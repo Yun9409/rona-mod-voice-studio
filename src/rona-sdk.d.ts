@@ -1526,9 +1526,34 @@ export interface RonaVoiceInstallStatus {
 
 export interface RonaVoiceStatusSnapshot {
   isNativeAndroid: boolean;
+  isDesktopApp?: boolean;
   pcConfigured: boolean;
   pcAllowed: boolean;
   externalCloudIsolated: boolean;
+  pcServerBaseUrl?: string;
+  pcVoiceBankFolder?: string;
+  pcServerStatus?: {
+    version?: string;
+    state?: string;
+    stateLabel?: string;
+    gpu?: {
+      backend?: string;
+      deviceName?: string;
+      vramTotalMb?: number;
+      vramUsedMb?: number;
+      vramFreeMb?: number;
+      driverVersion?: string;
+    };
+    cuda?: {
+      source?: string;
+      version?: string;
+      path?: string;
+    };
+    cpu?: {
+      model?: string;
+      cores?: number;
+    };
+  } | null;
   pcAudioStatus?: Record<string, unknown> | null;
   pcInstallStatus?: RonaVoiceInstallStatus | null;
   androidDownload?: {
@@ -2459,6 +2484,7 @@ export interface RonaSdk {
       pcReady: boolean;
       pcVoices: RonaVoiceBankEntry[];
       localVoices: RonaVoiceBankEntry[];
+      folderPath?: string;
     }>;
     importVoice: (payload: {
       name?: string;

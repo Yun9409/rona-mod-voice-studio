@@ -1,24 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
+  Cpu,
   Download,
   Edit3,
   FolderOpen,
+  HardDrive,
   Loader2,
   Mic,
   MoreHorizontal,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scissors,
   Search,
   Send,
+  SlidersHorizontal,
   Square,
   Trash2,
   Upload,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
@@ -26,6 +33,7 @@ import type {
   RonaCharacterVoiceProfile,
   RonaElevenLabsAccountVoice,
   RonaElevenLabsModelChoice,
+  RonaSpeechQuoteFilterChoice,
   RonaVoiceBankEntry,
   RonaVoiceCatalogSnapshot,
   RonaVoiceCharacterItem,
@@ -40,6 +48,31 @@ type MainTab = 'my_voices' | 'elevenlabs';
 interface ToastState {
   message: string;
   isError: boolean;
+}
+
+interface PcAudioDeviceInfo {
+  audioBackend?: string;
+  gpuBackend?: string;
+  gpuDeviceName?: string;
+  vramTotalMb?: number;
+  vramUsedMb?: number;
+  vramFreeMb?: number;
+  cudaVersion?: string;
+  cudaSource?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+}
+
+interface PcAudioModelInfo {
+  id: string;
+  name: string;
+  category?: string;
+  installed: boolean;
+  active?: boolean;
+  status?: 'running' | 'ready' | 'not_installed';
+  sizeHint?: string;
+  sizeBytes?: number;
+  path?: string;
 }
 
 const SPEAKER_OPTIONS = Array.from({ length: 10 }, (_, idx) => ({
@@ -66,6 +99,28 @@ const PREVIEW_SAMPLE_PRESETS: ReadonlyArray<{ id: string; label: string; text: s
   },
 ];
 
+const ELEVENLABS_MODEL_OPTIONS: ReadonlyArray<{ value: RonaElevenLabsModelChoice; label: string }> = [
+  { value: 'eleven_flash_v2_5', label: 'Flash v2.5 · 한국어 빠른 응답' },
+  { value: 'eleven_turbo_v2_5', label: 'Turbo v2.5 · 균형 품질' },
+  { value: 'eleven_multilingual_v2', label: 'Multilingual v2 · 자연스러운 억양' },
+  { value: 'eleven_v3', label: 'v3 · 고표현' },
+];
+
+type ReadingScopeValue = 'normal' | 'double' | 'single' | 'both' | 'all_narration';
+
+const READING_SCOPE_OPTIONS: ReadonlyArray<{ value: ReadingScopeValue; label: string }> = [
+  { value: 'normal', label: '지문 제외 일반 읽기' },
+  { value: 'double', label: '큰따옴표 대사만 읽기' },
+  { value: 'single', label: '작은따옴표만 읽기' },
+  { value: 'both', label: '큰·작은따옴표만 읽기' },
+  { value: 'all_narration', label: '행동 지문 포함 전체 읽기' },
+];
+
+const WAVEFORM_BASE_BARS = [
+  24, 42, 32, 60, 78, 48, 86, 64, 38, 72, 92, 54, 44, 80, 68, 36,
+  58, 88, 74, 46, 84, 62, 40, 76, 94, 52, 66, 44, 70, 50, 34, 26,
+];
+
 function normalizeElevenLabsModel(raw?: string | null): RonaElevenLabsModelChoice {
   const value = (raw || '').trim();
   if (value === 'eleven_v4_turbo' || value === 'eleven_turbo_v2_5') return 'eleven_turbo_v2_5';
@@ -82,6 +137,105 @@ function loadInitialPreviewSample(): string {
     /* ignore */
   }
   return DEFAULT_PREVIEW_SAMPLE;
+}
+
+function formatBytesHuman(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatElapsedTime(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function toReadingScopeValue(
+  readNarration: boolean,
+  quoteFilter?: RonaSpeechQuoteFilterChoice
+): ReadingScopeValue {
+  if (quoteFilter === 'double') return 'double';
+  if (quoteFilter === 'single') return 'single';
+  if (quoteFilter === 'both') return 'both';
+  if (readNarration) return 'all_narration';
+  return 'normal';
+}
+
+function fromReadingScopeValue(scope: ReadingScopeValue): {
+  readNarration: boolean;
+  quoteFilter: RonaSpeechQuoteFilterChoice;
+} {
+  switch (scope) {
+    case 'double':
+      return { readNarration: false, quoteFilter: 'double' };
+    case 'single':
+      return { readNarration: false, quoteFilter: 'single' };
+    case 'both':
+      return { readNarration: false, quoteFilter: 'both' };
+    case 'all_narration':
+      return { readNarration: true, quoteFilter: 'none' };
+    default:
+      return { readNarration: false, quoteFilter: 'none' };
+  }
+}
+
+function formatBackendBadge(raw?: string): string {
+  const val = (raw || '').trim().toLowerCase();
+  if (!val) return 'CPU';
+  if (val.includes('cuda')) return 'CUDA';
+  if (val.includes('vulkan')) return 'Vulkan';
+  if (val.includes('rocm')) return 'ROCm';
+  if (val.includes('metal')) return 'Metal';
+  if (val === 'auto') return 'AUTO';
+  return val.toUpperCase();
+}
+
+function formatCategoryLabel(cat?: string): string {
+  switch ((cat || '').toLowerCase()) {
+    case 'tts':
+      return '음성 합성';
+    case 'stt':
+      return '음성 인식';
+    case 'vad':
+      return '음성 감지';
+    case 'runtime':
+      return '실행 도구';
+    default:
+      return '음성 모델';
+  }
+}
+
+function describeCharacterVoice(
+  ch: RonaVoiceCharacterItem,
+  allBankVoices: RonaVoiceBankEntry[],
+  elVoices: RonaElevenLabsAccountVoice[],
+  routing: RonaVoiceRoutingConfig
+): { label: string; kind: 'cloned' | 'elevenlabs' | 'preset' | 'inherit' } {
+  const p = ch.voiceProfile;
+  if (!p || p.mode === 'inherit') {
+    return { label: '기본 목소리 따름', kind: 'inherit' };
+  }
+  if (p.mode === 'cloned_voice') {
+    const matched = allBankVoices.find(
+      (v) =>
+        (v.source === 'local' && v.id === p.localVoiceBlobId) ||
+        (v.source === 'pc' && v.id === p.voiceBankId)
+    );
+    return { label: matched?.name || p.sampleLabel || '내 목소리', kind: 'cloned' };
+  }
+  if (p.mode === 'elevenlabs_direct') {
+    const matched = elVoices.find((v) => v.voiceId === p.elevenLabsVoiceId);
+    return { label: matched?.name || p.sampleLabel || '일레븐랩스', kind: 'elevenlabs' };
+  }
+  const spk = p.supertonicSpeakerId ?? routing.supertonicSpeakerId ?? 0;
+  return { label: `기본 한국어 ${spk + 1}`, kind: 'preset' };
 }
 
 const DEFAULT_ROUTING: RonaVoiceRoutingConfig = {
@@ -119,6 +273,7 @@ export const App: React.FC = () => {
   const [testTextOpen, setTestTextOpen] = useState(false);
   const [basicSpeakersOpen, setBasicSpeakersOpen] = useState(false);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
 
   // Rename dialog state
   const [renameTarget, setRenameTarget] = useState<RonaVoiceBankEntry | null>(null);
@@ -131,6 +286,7 @@ export const App: React.FC = () => {
   const [pcVoices, setPcVoices] = useState<RonaVoiceBankEntry[]>([]);
   const [localVoices, setLocalVoices] = useState<RonaVoiceBankEntry[]>([]);
   const [pcBankReady, setPcBankReady] = useState(false);
+  const [pcBankFolderPath, setPcBankFolderPath] = useState<string>('');
   const [characters, setCharacters] = useState<RonaVoiceCharacterItem[]>([]);
   const [selectedCharId, setSelectedCharId] = useState<string>('');
 
@@ -156,12 +312,13 @@ export const App: React.FC = () => {
   // Playback & model installation state
   const [sampleText, setSampleText] = useState<string>(loadInitialPreviewSample);
   const [synthesizing, setSynthesizing] = useState(false);
+  const [playbackElapsedSec, setPlaybackElapsedSec] = useState(0);
   const [playingOriginalId, setPlayingOriginalId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [androidZonosInstalling, setAndroidZonosInstalling] = useState(false);
   const [androidInstallingId, setAndroidInstallingId] = useState<string | null>(null);
-  const [pcInstalling, setPcInstalling] = useState(false);
+  const [pcInstallingId, setPcInstallingId] = useState<string | null>(null);
 
   const selectedCharacter = useMemo(
     () => characters.find((c) => c.id === selectedCharId) || characters[0] || null,
@@ -268,12 +425,14 @@ export const App: React.FC = () => {
       if (st) {
         setStatus(st);
         setSynthesizing(Boolean(st.ttsState?.speaking));
+        if (st.pcVoiceBankFolder) setPcBankFolderPath(st.pcVoiceBankFolder);
       }
       if (cat) setCatalog(cat);
       if (bank) {
         setPcBankReady(Boolean(bank.pcReady));
         setPcVoices(Array.isArray(bank.pcVoices) ? bank.pcVoices : []);
         setLocalVoices(Array.isArray(bank.localVoices) ? bank.localVoices : []);
+        if (bank.folderPath) setPcBankFolderPath(bank.folderPath);
       }
       if (rt) {
         const normalizedRt: RonaVoiceRoutingConfig = {
@@ -334,6 +493,20 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('click', onDocClick);
   }, [openMenuKey]);
 
+  const isAnyAudioActive = synthesizing || Boolean(playingOriginalId) || Boolean(elPlayingVoiceId) || stagedPlaying;
+
+  useEffect(() => {
+    if (!isAnyAudioActive) {
+      setPlaybackElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setPlaybackElapsedSec((Date.now() - started) / 1000);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isAnyAudioActive]);
+
   const pcDownloadRunning = Boolean(status?.pcInstallStatus?.running || catalog?.pcInstallStatus?.running);
   const androidDownloadRunning = Boolean(
     status?.androidDownload?.active ||
@@ -353,7 +526,7 @@ export const App: React.FC = () => {
           ]);
           setStatus(st);
           setCatalog(cat);
-          if (!st.pcInstallStatus?.running) setPcInstalling(false);
+          if (!st.pcInstallStatus?.running) setPcInstallingId(null);
           if (!st.androidDownload?.active) setAndroidInstallingId(null);
           if (!st.androidZonosDownload?.active) setAndroidZonosInstalling(false);
         } catch {
@@ -441,6 +614,52 @@ export const App: React.FC = () => {
 
   const pcArtifacts = catalog?.pcArtifacts || [];
   const androidModels = catalog?.androidModels || status?.sherpaStatus?.models || [];
+  const pcAudioRaw = (status?.pcAudioStatus || null) as Record<string, unknown> | null;
+  const pcAudioDevice = (pcAudioRaw?.device || null) as PcAudioDeviceInfo | null;
+  const pcAudioModels = Array.isArray(pcAudioRaw?.models)
+    ? (pcAudioRaw.models as PcAudioModelInfo[])
+    : [];
+
+  const mergedPcModels = useMemo<PcAudioModelInfo[]>(() => {
+    const byId = new Map<string, PcAudioModelInfo>();
+    for (const m of pcAudioModels) {
+      if (m && m.id) byId.set(m.id, m);
+    }
+    for (const art of pcArtifacts) {
+      const prev = byId.get(art.id);
+      if (prev) {
+        byId.set(art.id, {
+          ...prev,
+          sizeHint: prev.sizeHint || art.sizeHint,
+          sizeBytes: prev.sizeBytes || art.sizeBytes,
+          path: prev.path || art.path,
+          category: prev.category || art.kind,
+        });
+      } else {
+        byId.set(art.id, {
+          id: art.id,
+          name: art.name,
+          category: art.kind,
+          installed: Boolean(art.installed),
+          active: Boolean(art.active),
+          status: art.installed ? 'ready' : 'not_installed',
+          sizeHint: art.sizeHint,
+          sizeBytes: art.sizeBytes,
+          path: art.path,
+        });
+      }
+    }
+    // Sort TTS models first, then STT, then runtime/vad
+    const order: Record<string, number> = { tts: 0, stt: 1, vad: 2, runtime: 3 };
+    return Array.from(byId.values()).sort((a, b) => {
+      const oa = order[(a.category || '').toLowerCase()] ?? 4;
+      const ob = order[(b.category || '').toLowerCase()] ?? 4;
+      if (oa !== ob) return oa - ob;
+      if (a.installed !== b.installed) return a.installed ? -1 : 1;
+      return a.name.localeCompare(b.name, 'ko');
+    });
+  }, [pcAudioModels, pcArtifacts]);
+
   const zonosArtifact = useMemo(
     () =>
       pcArtifacts.find(
@@ -450,20 +669,67 @@ export const App: React.FC = () => {
   );
   const pcZonosInstalled = Boolean(
     zonosArtifact?.installed ||
-      (status?.pcAudioStatus && (status.pcAudioStatus as Record<string, unknown>).zonosReady)
+      mergedPcModels.some((m) => m.id === 'tts-zonos3-mini' && m.installed) ||
+      Boolean((pcAudioRaw?.engines as { tts?: { zonos3_clone?: { available?: boolean } } } | undefined)?.tts?.zonos3_clone?.available)
   );
   const androidZonosInstalled = Boolean(status?.androidZonosInstalled || status?.androidZonosReady);
   const androidZonosDl = status?.androidZonosDownload;
   const androidZonosBusy = Boolean(androidZonosDl?.active || androidZonosInstalling);
   const pcInstallStatus = status?.pcInstallStatus || catalog?.pcInstallStatus || null;
-  const isPcDesktopMode = !status?.isNativeAndroid && Boolean(pcBankReady || catalog?.pcAllowed);
+  const isPcDesktopMode = Boolean(
+    status?.isDesktopApp || (!status?.isNativeAndroid && (pcBankReady || catalog?.pcAllowed || status?.pcConfigured))
+  );
+  const showPcEnvCard = Boolean(
+    status?.isDesktopApp || !status?.isNativeAndroid || status?.pcAllowed || status?.pcServerStatus || pcAudioRaw
+  );
+
+  // PC GPU / CUDA / CPU hardware summary
+  const pcGpuInfo = status?.pcServerStatus?.gpu || (pcAudioDevice?.gpuDeviceName
+    ? {
+        backend: pcAudioDevice.gpuBackend,
+        deviceName: pcAudioDevice.gpuDeviceName,
+        vramTotalMb: pcAudioDevice.vramTotalMb,
+        vramUsedMb: pcAudioDevice.vramUsedMb,
+        vramFreeMb: pcAudioDevice.vramFreeMb,
+      }
+    : undefined);
+  const pcCudaVersion = status?.pcServerStatus?.cuda?.version || pcAudioDevice?.cudaVersion || '';
+  const pcCpuModel = status?.pcServerStatus?.cpu?.model || pcAudioDevice?.cpuModel || '';
+  const pcCpuCores = status?.pcServerStatus?.cpu?.cores || pcAudioDevice?.cpuCores || 0;
+  const audioInferenceBackend = formatBackendBadge(
+    (typeof pcAudioRaw?.zonosBackend === 'string' ? pcAudioRaw.zonosBackend : '') ||
+      pcAudioDevice?.audioBackend ||
+      'cpu'
+  );
+  const gpuBackendBadge = formatBackendBadge(pcGpuInfo?.backend || pcAudioDevice?.gpuBackend || 'cpu');
+  const vramTotalGb =
+    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
+      ? (pcGpuInfo.vramTotalMb / 1024).toFixed(1)
+      : null;
+  const vramUsedGb =
+    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
+      ? ((pcGpuInfo.vramUsedMb ?? Math.max(0, pcGpuInfo.vramTotalMb - (pcGpuInfo.vramFreeMb ?? 0))) / 1024).toFixed(1)
+      : null;
+  const vramPct =
+    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              ((pcGpuInfo.vramUsedMb ?? Math.max(0, pcGpuInfo.vramTotalMb - (pcGpuInfo.vramFreeMb ?? 0))) /
+                pcGpuInfo.vramTotalMb) *
+                100
+            )
+          )
+        )
+      : 0;
 
   const dedupedLocalVoices = localVoices.filter(
     (lv) => !lv.pcVoiceId || !pcVoices.some((pv) => pv.id === lv.pcVoiceId)
   );
   const allBankVoices = [...pcVoices, ...dedupedLocalVoices];
 
-  // Derive active voice display cleanly without contradictory ElevenLabs badge leakage
   const activeVoiceSummary = useMemo(() => {
     const mode = activeProfile.mode;
     if (mode === 'cloned_voice') {
@@ -490,6 +756,59 @@ export const App: React.FC = () => {
     }
     return `기본 한국어 목소리 ${(routing.supertonicSpeakerId ?? 0) + 1}`;
   }, [activeProfile, allBankVoices, elVoices, routing]);
+
+  // Tuning parameters
+  const effectiveSpeed =
+    typeof activeProfile.speed === 'number' && Number.isFinite(activeProfile.speed)
+      ? Math.max(0.5, Math.min(2.0, activeProfile.speed))
+      : 1.0;
+  const effectivePitch =
+    typeof activeProfile.pitch === 'number' && Number.isFinite(activeProfile.pitch)
+      ? Math.max(0.5, Math.min(1.5, activeProfile.pitch))
+      : 1.0;
+  const effectiveReadNarration =
+    typeof activeProfile.readNarration === 'boolean'
+      ? activeProfile.readNarration
+      : routing.readNarrationByDefault;
+  const effectiveQuoteFilter: RonaSpeechQuoteFilterChoice =
+    activeProfile.quoteFilter && activeProfile.quoteFilter !== 'inherit'
+      ? activeProfile.quoteFilter
+      : routing.quoteFilter;
+  const effectiveReadingScope = toReadingScopeValue(effectiveReadNarration, effectiveQuoteFilter);
+  const effectiveAutoRead =
+    typeof activeProfile.autoPlayReplies === 'boolean'
+      ? activeProfile.autoPlayReplies
+      : routing.autoPlayAssistantReplies;
+  const effectiveSteps = Math.max(4, Math.min(12, Math.round(routing.supertonicSteps || 6)));
+
+  const handleCopyPath = async (id: string, text: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedPathId(id);
+      showToast('경로를 복사했습니다.');
+      window.setTimeout(() => {
+        setCopiedPathId((prev) => (prev === id ? null : prev));
+      }, 1500);
+    } catch {
+      showToast('경로 복사에 실패했습니다.', true);
+    }
+  };
+
+  const handleOpenPcVoicesFolder = async () => {
+    if (!window.rona?.voice?.openVoicesFolder) {
+      showToast('현재 환경에서는 폴더 열기를 지원하지 않습니다.', true);
+      return;
+    }
+    try {
+      const res = await window.rona.voice.openVoicesFolder();
+      if (!res.ok) throw new Error(res.error || '폴더를 열지 못했습니다.');
+      if (res.folderPath) setPcBankFolderPath(res.folderPath);
+      showToast('목소리 저장 폴더를 열었습니다.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '폴더 열기에 실패했습니다.', true);
+    }
+  };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -629,7 +948,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // 원본 듣기: plays the saved .wav file directly (instant, no synthesis)
   const handlePlayOriginalSample = async (entry: RonaVoiceBankEntry) => {
     if (playingOriginalId === entry.id) {
       stopOriginalAudio();
@@ -668,7 +986,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // 문장 읽어보기: synthesizes test sentence with active voice (shows "목소리 만드는 중..." + 취소)
   const handleSpeakSentence = async () => {
     if (!window.rona?.voice) return;
     if (synthesizing) {
@@ -703,14 +1020,8 @@ export const App: React.FC = () => {
 
   const handleExportVoice = async (entry: RonaVoiceBankEntry) => {
     setOpenMenuKey(null);
-    if (isPcDesktopMode && window.rona?.voice?.openVoicesFolder) {
-      try {
-        const res = await window.rona.voice.openVoicesFolder();
-        if (!res.ok) throw new Error(res.error || '폴더를 열지 못했습니다.');
-        showToast('목소리 저장 폴더를 열었습니다.');
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : '폴더 열기에 실패했습니다.', true);
-      }
+    if (isPcDesktopMode && typeof window.rona?.voice?.openVoicesFolder === 'function') {
+      await handleOpenPcVoicesFolder();
       return;
     }
     if (!window.rona?.voice?.exportVoiceToDownloads) return;
@@ -910,7 +1221,7 @@ export const App: React.FC = () => {
     try {
       const res = await window.rona.voice.installModel({ target: 'android', modelId: 'zonos3-mini' });
       if (!res.ok && res.error) showToast(res.error, true);
-      else showToast('온디바이스 목소리 모델 설치를 완료했습니다.');
+      else showToast('기기 목소리 모델 설치를 완료했습니다.');
       await refreshAll(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '모델 설치에 실패했습니다.', true);
@@ -928,22 +1239,38 @@ export const App: React.FC = () => {
     showToast('모델 다운로드를 취소했습니다.');
   };
 
-  const handleInstallPcZonos = async () => {
-    if (!window.rona?.voice || !zonosArtifact) return;
-    setPcInstalling(true);
+  const handleInstallPcArtifact = async (artifactId: string, label?: string) => {
+    if (!window.rona?.voice || !artifactId) return;
+    setPcInstallingId(artifactId);
     try {
-      const res = await window.rona.voice.installModel({ target: 'pc', ids: [zonosArtifact.id] });
+      const idsToInstall = [artifactId];
+      if (artifactId === 'tts-zonos3-mini') {
+        const rtInstalled = mergedPcModels.some((m) => m.id === 'runtime-audiocpp' && m.installed);
+        if (!rtInstalled) idsToInstall.unshift('runtime-audiocpp');
+      } else if (artifactId === 'tts-supertonic3-ko' || artifactId === 'stt-qwen3-asr-0.6b' || artifactId === 'stt-zipformer-ko') {
+        const rtInstalled = mergedPcModels.some((m) => m.id === 'runtime-sherpa-onnx' && m.installed);
+        if (!rtInstalled) idsToInstall.unshift('runtime-sherpa-onnx');
+      }
+      const res = await window.rona.voice.installModel({ target: 'pc', ids: idsToInstall });
       if (!res.ok && res.error) {
         showToast(res.error, true);
-        setPcInstalling(false);
+        setPcInstallingId(null);
       } else {
-        showToast('PC 목소리 모델 설치를 시작했습니다.');
+        showToast(`${label || 'PC 음성 모델'} 설치를 시작했습니다.`);
       }
       await refreshAll(true);
     } catch (err) {
-      setPcInstalling(false);
+      setPcInstallingId(null);
       showToast(err instanceof Error ? err.message : 'PC 모델 설치에 실패했습니다.', true);
     }
+  };
+
+  const handleCancelPcInstall = async () => {
+    if (!window.rona?.voice) return;
+    await window.rona.voice.cancelInstall({ target: 'pc' }).catch(() => undefined);
+    setPcInstallingId(null);
+    await refreshAll(true);
+    showToast('PC 모델 설치를 취소했습니다.');
   };
 
   const handleInstallAndroidBasic = async (modelId: string) => {
@@ -961,6 +1288,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleResetTuning = async () => {
+    if (selectedCharacter) {
+      await updateSelectedCharacterProfile({
+        speed: 1.0,
+        pitch: 1.0,
+        readNarration: false,
+        quoteFilter: 'none',
+      });
+    }
+    await updateRoutingPatch({
+      readNarrationByDefault: false,
+      quoteFilter: 'none',
+      supertonicSteps: 6,
+    });
+    showToast('음성 세부 조정을 기본값으로 되돌렸습니다.');
+  };
+
   const filteredElVoices = useMemo(() => {
     const q = elSearchQuery.trim().toLowerCase();
     return elVoices.filter((v) => {
@@ -970,29 +1314,239 @@ export const App: React.FC = () => {
     });
   }, [elVoices, elFilterTab, elSearchQuery]);
 
-  const needsFreeModelInstall = Boolean(
+  const needsVoiceModelInstall = Boolean(
     (status?.isNativeAndroid && !androidZonosInstalled) ||
       (!status?.isNativeAndroid && catalog?.pcAllowed && !pcZonosInstalled && zonosArtifact)
   );
 
   const activeSpeakerId = activeProfile.supertonicSpeakerId ?? routing.supertonicSpeakerId ?? 0;
 
-  return (
-    <div className="h-full overflow-y-auto overflow-x-hidden px-4 pt-3 pb-24">
-      <div className="max-w-2xl mx-auto space-y-4">
-        {/* Compact Header */}
-        <header className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Mic className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-            <h1 className="text-[17px] font-bold text-[var(--kora-text)] truncate">보이스 스튜디오</h1>
+  // ==================== REUSABLE SUB-SECTIONS ====================
+
+  const renderElevenLabsSection = (desktopEmbedded: boolean) => (
+    <section
+      data-testid="voice-studio-elevenlabs-panel"
+      aria-label="외부 보이스 연동"
+      className="kora-surface rounded-2xl overflow-hidden divide-y divide-[var(--kora-border)]"
+    >
+      <div className="px-4 py-3 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
+            외부 보이스 연동 · 일레븐랩스
+          </h2>
+          <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+            보유 목소리를 바로 사용하거나 내 보이스 보관함에 샘플로 저장합니다
+          </p>
+        </div>
+        {elVoices.length > 0 && (
+          <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold tabular-nums shrink-0">
+            {elVoices.length}개
+          </span>
+        )}
+      </div>
+
+      <div className="p-3.5 space-y-2.5">
+        <div className="flex gap-2">
+          <input
+            type="password"
+            value={elApiKey}
+            onChange={(e) => setElApiKey(e.target.value)}
+            placeholder="일레븐랩스 API 키 입력"
+            className="kora-input flex-1 min-w-0 h-9 px-3 rounded-lg text-xs"
+          />
+          <button
+            type="button"
+            disabled={elVoicesLoading}
+            onClick={() => void loadElevenLabsVoices({ forceRefresh: true })}
+            className="h-9 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+          >
+            {elVoicesLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>불러오기</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="일레븐랩스 합성 모델"
+            value={normalizeElevenLabsModel(activeProfile.elevenLabsModelId || routing.elevenLabsModelId)}
+            onChange={(e) => {
+              const nextModel = normalizeElevenLabsModel(e.target.value);
+              void updateRoutingPatch({ elevenLabsModelId: nextModel });
+              if (selectedCharacter && activeProfile.mode === 'elevenlabs_direct') {
+                void updateSelectedCharacterProfile({ elevenLabsModelId: nextModel });
+              }
+            }}
+            className="kora-input h-8 px-2.5 rounded-lg text-xs font-medium flex-1 min-w-[160px]"
+          >
+            {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          {elVoices.length > 0 && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setElFilterTab('custom')}
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
+                  elFilterTab === 'custom'
+                    ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
+                    : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                }`}
+              >
+                내 보유
+              </button>
+              <button
+                type="button"
+                onClick={() => setElFilterTab('all')}
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
+                  elFilterTab === 'all'
+                    ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
+                    : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                }`}
+              >
+                전체
+              </button>
+            </div>
+          )}
+        </div>
+
+        {elVoices.length > 0 && (
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={elSearchQuery}
+              onChange={(e) => setElSearchQuery(e.target.value)}
+              placeholder="일레븐랩스 목소리 검색"
+              className="kora-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs"
+            />
           </div>
+        )}
+      </div>
+
+      <div
+        className={`divide-y divide-[var(--kora-border)] ${
+          desktopEmbedded ? 'max-h-[340px] overflow-y-auto' : ''
+        }`}
+      >
+        {filteredElVoices.length === 0 ? (
+          <div className="p-5 text-center text-xs text-[var(--kora-text-muted)]">
+            {elVoicesLoading
+              ? '목소리 목록을 불러오는 중...'
+              : '위에서 API 키를 입력하고 불러오기를 눌러 주세요.'}
+          </div>
+        ) : (
+          filteredElVoices.slice(0, 60).map((voice) => {
+            const isUsed =
+              activeProfile.mode === 'elevenlabs_direct' &&
+              activeProfile.elevenLabsVoiceId === voice.voiceId;
+            const saving = elSavingVoiceId === voice.voiceId;
+            const playing = elPlayingVoiceId === voice.voiceId;
+
+            return (
+              <div key={voice.voiceId} className="p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
+                        {voice.name}
+                      </span>
+                      {isUsed && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold shrink-0">
+                          사용 중
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {voice.previewUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewElevenLabs(voice)}
+                      aria-label={`${voice.name} 미리듣기`}
+                      className="h-8 w-8 rounded-lg kora-btn-glass flex items-center justify-center text-[var(--kora-text-secondary)] shrink-0"
+                    >
+                      {playing ? (
+                        <Square className="w-3 h-3 fill-current text-rose-500" />
+                      ) : (
+                        <Play className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveElevenLabsToMyVoices(voice)}
+                    className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    <span className="truncate">{saving ? '저장 중...' : '샘플 저장'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseElevenLabsNow(voice)}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                      isUsed
+                        ? 'border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                        : 'kora-btn-primary'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span className="truncate">{isUsed ? '사용 중' : '바로 쓰기'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="h-full overflow-y-auto overflow-x-hidden px-4 lg:px-6 pt-3 pb-24">
+      <div
+        data-testid="voice-studio-workspace"
+        className="max-w-2xl lg:max-w-6xl mx-auto space-y-4"
+      >
+        {/* Top Studio Header */}
+        <header className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] flex items-center justify-center text-[var(--kora-accent-text)] shrink-0">
+              <Mic className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-[17px] font-bold text-[var(--kora-text)] truncate">보이스 스튜디오</h1>
+                {isPcDesktopMode && (
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold">
+                    PC 워크스페이스 · {audioInferenceBackend}
+                  </span>
+                )}
+              </div>
+              <p className="hidden lg:block text-[11.5px] text-[var(--kora-text-muted)] truncate">
+                캐릭터 목소리 배정, 보관함 관리, PC 실행 환경 확인과 실시간 발음 테스트를 한 화면에서 작업합니다
+              </p>
+            </div>
+          </div>
+
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Mobile compact character picker */}
             {characters.length > 0 && (
               <select
                 value={selectedCharacter?.id || ''}
                 onChange={(e) => setSelectedCharId(e.target.value)}
                 aria-label="적용 캐릭터 선택"
-                className="kora-input h-8 px-2.5 rounded-lg text-xs font-medium max-w-[130px]"
+                className="lg:hidden kora-input h-8 px-2.5 rounded-lg text-xs font-medium max-w-[130px]"
               >
                 {characters.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1001,111 +1555,65 @@ export const App: React.FC = () => {
                 ))}
               </select>
             )}
+            {isPcDesktopMode && (
+              <button
+                type="button"
+                onClick={() => void handleOpenPcVoicesFolder()}
+                className="hidden sm:inline-flex kora-btn-glass h-8 px-2.5 rounded-lg text-xs font-semibold items-center gap-1.5"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
+                <span>보관함 폴더</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={loading}
               onClick={() => void refreshAll()}
               aria-label="새로고침"
-              className="h-8 w-8 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-1)] flex items-center justify-center text-[var(--kora-text-secondary)]"
+              className="h-8 w-8 rounded-lg kora-btn-glass flex items-center justify-center text-[var(--kora-text-secondary)]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </header>
 
-        {/* Top Slim Active Voice Bar + Collapsible Test Sentence */}
+        {/* Mobile-only Slim Active Voice Quick Bar (Desktop shows full test panel in right column) */}
         <section
-          aria-label="현재 사용 중인 목소리"
-          className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden"
+          aria-label="현재 사용 중인 목소리 빠른 실행"
+          className="lg:hidden kora-surface rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
         >
-          <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">사용 중</p>
-              <p className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
-                {activeVoiceSummary}
-              </p>
-            </div>
-
-            {synthesizing ? (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-xs font-medium text-[var(--kora-accent-text)] inline-flex items-center gap-1">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>목소리 만드는 중...</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleSpeakSentence()}
-                  className="h-8 px-2.5 rounded-lg bg-rose-500/15 text-rose-500 text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>취소</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSpeakSentence()}
-                className="h-9 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>문장 읽어보기</span>
-              </button>
-            )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">사용 중</p>
+            <p className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
+              {activeVoiceSummary}
+            </p>
           </div>
-
-          {/* Collapsible Test Sentence */}
-          <div>
+          {synthesizing ? (
             <button
               type="button"
-              onClick={() => setTestTextOpen((v) => !v)}
-              className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs text-[var(--kora-text-muted)] hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+              onClick={() => void handleSpeakSentence()}
+              className="h-8 px-2.5 rounded-lg bg-rose-500/15 text-rose-500 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
             >
-              <span className="truncate">
-                테스트 문장: <span className="text-[var(--kora-text-secondary)]">{sampleText}</span>
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 transition-transform ${testTextOpen ? 'rotate-180' : ''}`}
-              />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>취소</span>
             </button>
-            {testTextOpen && (
-              <div className="px-3.5 pb-3 pt-1 space-y-2 border-t border-[var(--kora-border)]">
-                <div className="flex flex-wrap gap-1.5">
-                  {PREVIEW_SAMPLE_PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setSampleText(p.text);
-                        persistPreviewSample(p.text);
-                      }}
-                      className={`h-7 px-2.5 rounded-md text-[11px] font-medium border ${
-                        sampleText.trim() === p.text
-                          ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                          : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <textarea
-                  rows={2}
-                  value={sampleText}
-                  onChange={(e) => handleSampleTextChange(e.target.value)}
-                  onBlur={() => persistPreviewSample(sampleText)}
-                  placeholder="읽어볼 한국어 테스트 문장을 입력해 주세요"
-                  className="kora-input w-full px-3 py-2 rounded-lg text-xs leading-relaxed resize-none"
-                />
-              </div>
-            )}
-          </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSpeakSentence()}
+              className="h-9 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>문장 읽어보기</span>
+            </button>
+          )}
         </section>
 
-        {/* 2-Tab Segmented Switch: 내 목소리 | 일레븐랩스 */}
+        {/* Mobile-only 2-Tab Segmented Switch (Desktop uses side-by-side 2-column workspace) */}
         <div
           role="tablist"
           aria-label="보이스 스튜디오 탭"
-          className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]"
+          className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]"
         >
           <button
             type="button"
@@ -1135,19 +1643,91 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* ==================== TAB 1: 내 목소리 ==================== */}
-        {mainTab === 'my_voices' && (
-          <div className="space-y-4">
-            {/* Slim Install Strip (Only visible when free voice model is NOT installed yet) */}
-            {needsFreeModelInstall && (
-              <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
+        {/* ==================== 2-COLUMN DESKTOP WORKSPACE (1-COLUMN ON MOBILE) ==================== */}
+        <div
+          data-testid="voice-studio-desktop-grid"
+          className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] gap-4 lg:gap-5 items-start"
+        >
+          {/* ==================== LEFT PANEL: Character Assignment + Voice Bank + PC Env ==================== */}
+          <div
+            data-testid="voice-studio-left-panel"
+            className={`space-y-4 min-w-0 ${mainTab === 'elevenlabs' ? 'hidden lg:block' : 'block'}`}
+          >
+            {/* 1) Desktop Character Voice Assignment Panel */}
+            {characters.length > 0 && (
+              <section
+                data-testid="voice-studio-character-panel"
+                aria-label="캐릭터별 목소리 배정"
+                className="hidden lg:block kora-surface rounded-2xl overflow-hidden divide-y divide-[var(--kora-border)]"
+              >
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Users className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                    <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
+                      캐릭터별 목소리 배정
+                    </h2>
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums">
+                    {characters.length}명
+                  </span>
+                </div>
+                <div className="p-2.5 grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto">
+                  {characters.map((ch) => {
+                    const active = ch.id === selectedCharacter?.id;
+                    const assigned = describeCharacterVoice(ch, allBankVoices, elVoices, routing);
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setSelectedCharId(ch.id)}
+                        className={`p-2.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 min-w-0 ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                            : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] hover:border-[var(--kora-border-strong)]'
+                        }`}
+                      >
+                        {ch.avatar ? (
+                          <img
+                            src={ch.avatar}
+                            alt={ch.name}
+                            className="w-9 h-9 rounded-lg object-cover shrink-0 border border-[var(--kora-border)]"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-lg bg-[var(--kora-surface-3)] text-[var(--kora-text)] font-bold text-xs flex items-center justify-center shrink-0">
+                            {ch.name.slice(0, 1)}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[var(--kora-text)] truncate">
+                            {ch.name}
+                          </p>
+                          <p
+                            className={`text-[11px] truncate mt-0.5 ${
+                              assigned.kind === 'inherit'
+                                ? 'text-[var(--kora-text-muted)]'
+                                : 'text-[var(--kora-accent-text)] font-medium'
+                            }`}
+                          >
+                            {assigned.label}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Slim Install Strip (Only when ZONOS3-Mini is not installed yet) */}
+            {needsVoiceModelInstall && (
+              <section className="kora-surface rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-[var(--kora-text)]">
                       내 목소리 만들기 · 기기에서 바로 사용
                     </p>
                     <p className="text-[11px] text-[var(--kora-text-muted)] mt-0.5">
-                      온디바이스 목소리 모델(약 1.1 GB)을 한 번 내려받으면 기기에서 바로 읽어줍니다.
+                      음성 복제 모델(ZONOS3-Mini)을 한 번 내려받으면 바로 목소리를 합성할 수 있습니다.
                     </p>
                   </div>
                   {status?.isNativeAndroid ? (
@@ -1163,7 +1743,7 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void handleInstallAndroidZonos()}
-                        className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                        className="h-8 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>모델 받기</span>
@@ -1172,9 +1752,14 @@ export const App: React.FC = () => {
                   ) : (
                     <button
                       type="button"
-                      disabled={Boolean(pcInstallStatus?.running) || pcInstalling}
-                      onClick={() => void handleInstallPcZonos()}
-                      className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                      disabled={Boolean(pcInstallStatus?.running) || Boolean(pcInstallingId)}
+                      onClick={() =>
+                        void handleInstallPcArtifact(
+                          zonosArtifact?.id || 'tts-zonos3-mini',
+                          'ZONOS3-Mini'
+                        )
+                      }
+                      className="h-8 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>PC에 받기</span>
@@ -1199,33 +1784,49 @@ export const App: React.FC = () => {
               </section>
             )}
 
-            {/* Voice Library Header + Add Button */}
-            <section className="space-y-2">
-              <div className="flex items-center justify-between px-0.5">
-                <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">
-                  목소리 보관함 · {allBankVoices.length}개
+            {/* 2) My Voice Bank Panel */}
+            <section
+              data-testid="voice-studio-bank-panel"
+              aria-label="내 보이스 보관함"
+              className="space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-xs font-bold text-[var(--kora-text-secondary)]">
+                  내 보이스 보관함 · {allBankVoices.length}개
                 </h2>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".mp3,.wav,.m4a,.ogg,.pcm,audio/*"
-                  onChange={(e) => void handleFileSelected(e)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={conditioningBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  {conditioningBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  <span>목소리 추가</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".mp3,.wav,.m4a,.ogg,.pcm,audio/*"
+                    onChange={(e) => void handleFileSelected(e)}
+                    className="hidden"
+                  />
+                  {isPcDesktopMode && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPcVoicesFolder()}
+                      className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center gap-1"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-[var(--kora-text-muted)]" />
+                      <span>폴더 열기</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={conditioningBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {conditioningBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>파일 추가</span>
+                  </button>
+                </div>
               </div>
 
               {/* Staged Upload Trimmer */}
               {staged && (
-                <div className="rounded-xl border border-[var(--kora-accent)]/45 bg-[var(--kora-surface-1)] p-3.5 space-y-3">
+                <div className="kora-surface rounded-2xl border-[var(--kora-accent)]/45 p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[var(--kora-text)] truncate">{stagedFileName}</span>
                     <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
@@ -1280,7 +1881,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleToggleStagedPlayback}
-                      className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-xs font-medium inline-flex items-center gap-1"
+                      className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center gap-1"
                     >
                       {stagedPlaying ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3" />}
                       <span>{stagedPlaying ? '정지' : '원본 듣기'}</span>
@@ -1289,7 +1890,7 @@ export const App: React.FC = () => {
                       type="button"
                       disabled={conditioningBusy}
                       onClick={() => void handleReconditionTrim()}
-                      className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-xs font-medium inline-flex items-center gap-1"
+                      className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center gap-1"
                     >
                       <Scissors className="w-3 h-3" />
                       <span>구간 적용</span>
@@ -1308,7 +1909,7 @@ export const App: React.FC = () => {
                       type="button"
                       disabled={registerBusy}
                       onClick={() => void handleRegisterStagedVoice()}
-                      className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 ml-auto"
+                      className="h-8 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 ml-auto"
                     >
                       {registerBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       <span>저장하고 쓰기</span>
@@ -1317,17 +1918,17 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* Flat Hairline-Divided Voice List */}
-              <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)]">
+              {/* Voice Library List */}
+              <div className="kora-surface rounded-2xl divide-y divide-[var(--kora-border)]">
                 {allBankVoices.length === 0 ? (
-                  <div className="p-6 text-center space-y-2">
+                  <div className="p-6 text-center space-y-2.5">
                     <p className="text-xs text-[var(--kora-text-muted)]">
-                      저장된 목소리가 없습니다. 음성 파일을 올리거나 일레븐랩스 탭에서 샘플 저장을 사용해 보세요.
+                      저장된 목소리가 없습니다. 음성 파일을 추가하거나 일레븐랩스 연동에서 샘플 저장을 사용해 보세요.
                     </p>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-9 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="h-9 px-3.5 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>음성 파일 올리기</span>
@@ -1355,6 +1956,9 @@ export const App: React.FC = () => {
                             <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
                               {(entry.durationSec ?? 0).toFixed(1)}초
                             </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] shrink-0">
+                              {entry.source === 'pc' ? 'PC' : '기기'}
+                            </span>
                           </div>
                           {isUsed && (
                             <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold shrink-0">
@@ -1363,7 +1967,6 @@ export const App: React.FC = () => {
                           )}
                         </div>
 
-                        {/* Single-Row 3 Slim Buttons: [이 목소리 쓰기] / [원본 듣기] / [⋯] */}
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -1371,7 +1974,7 @@ export const App: React.FC = () => {
                             className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                               isUsed
                                 ? 'border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                                : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                                : 'kora-btn-primary'
                             }`}
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -1381,7 +1984,7 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void handlePlayOriginalSample(entry)}
-                            className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1"
+                            className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center gap-1"
                           >
                             {isOriginalPlaying ? (
                               <Square className="w-3 h-3 fill-current text-rose-500" />
@@ -1391,7 +1994,17 @@ export const App: React.FC = () => {
                             <span>{isOriginalPlaying ? '정지' : '원본 듣기'}</span>
                           </button>
 
-                          <div className="relative ml-auto">
+                          {/* Direct Delete button visible on wide desktop for fast library management */}
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteVoice(entry)}
+                            aria-label={`${entry.name} 삭제`}
+                            className="hidden lg:inline-flex h-8 w-8 rounded-lg border border-rose-500/25 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 items-center justify-center ml-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          <div className="relative ml-auto lg:ml-0">
                             <button
                               type="button"
                               aria-label={`${entry.name} 더보기`}
@@ -1399,7 +2012,7 @@ export const App: React.FC = () => {
                                 e.stopPropagation();
                                 setOpenMenuKey(menuOpen ? null : key);
                               }}
-                              className="h-8 w-8 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center"
+                              className="h-8 w-8 rounded-lg kora-btn-glass text-[var(--kora-text-secondary)] flex items-center justify-center"
                             >
                               <MoreHorizontal className="w-4 h-4" />
                             </button>
@@ -1465,12 +2078,12 @@ export const App: React.FC = () => {
               </div>
             </section>
 
-            {/* Collapsible Basic Korean Speakers (10 built-in voices) */}
-            <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] overflow-hidden">
+            {/* Collapsible Basic Korean Speakers (10 presets) */}
+            <section className="kora-surface rounded-2xl overflow-hidden">
               <button
                 type="button"
                 onClick={() => setBasicSpeakersOpen((v) => !v)}
-                className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left"
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
               >
                 <div>
                   <p className="text-[13px] font-semibold text-[var(--kora-text)]">기본 한국어 목소리</p>
@@ -1486,7 +2099,7 @@ export const App: React.FC = () => {
               </button>
 
               {basicSpeakersOpen && (
-                <div className="px-3.5 pb-3.5 pt-2 border-t border-[var(--kora-border)] space-y-3">
+                <div className="px-4 pb-3.5 pt-2 border-t border-[var(--kora-border)] space-y-3">
                   <div className="grid grid-cols-2 gap-1.5">
                     {SPEAKER_OPTIONS.map((sp) => {
                       const active =
@@ -1529,7 +2142,7 @@ export const App: React.FC = () => {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleInstallAndroidBasic(m.id)}
-                                className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-xs font-medium shrink-0"
+                                className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium shrink-0"
                               >
                                 {busy ? '받는 중...' : '받기'}
                               </button>
@@ -1542,155 +2155,608 @@ export const App: React.FC = () => {
                 </div>
               )}
             </section>
-          </div>
-        )}
 
-        {/* ==================== TAB 2: 일레븐랩스 ==================== */}
-        {mainTab === 'elevenlabs' && (
-          <div className="space-y-3.5">
-            {/* API Key & Search Bar */}
-            <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={elApiKey}
-                  onChange={(e) => setElApiKey(e.target.value)}
-                  placeholder="일레븐랩스 API 키 입력"
-                  className="kora-input flex-1 min-w-0 h-9 px-3 rounded-lg text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={elVoicesLoading}
-                  onClick={() => void loadElevenLabsVoices({ forceRefresh: true })}
-                  className="h-9 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
-                >
-                  {elVoicesLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  <span>불러오기</span>
-                </button>
-              </div>
-
-              {elVoices.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <Search className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={elSearchQuery}
-                      onChange={(e) => setElSearchQuery(e.target.value)}
-                      placeholder="목소리 검색"
-                      className="kora-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs"
-                    />
+            {/* 3) PC Execution Environment & Voice Model Info Card */}
+            {showPcEnvCard && (
+              <section
+                data-testid="voice-studio-pc-env-card"
+                aria-label="PC 실행 환경 및 모델 정보"
+                className="kora-surface rounded-2xl overflow-hidden divide-y divide-[var(--kora-border)]"
+              >
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cpu className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                    <div className="min-w-0">
+                      <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
+                        PC 실행 환경 및 모델 정보
+                      </h2>
+                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                        추론 장치 상태와 설치된 음성 모델 경로·용량을 확인합니다
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setElFilterTab('custom')}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
-                        elFilterTab === 'custom'
-                          ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                          : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
-                      }`}
-                    >
-                      내 보유
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setElFilterTab('all')}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
-                        elFilterTab === 'all'
-                          ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                          : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
-                      }`}
-                    >
-                      전체
-                    </button>
-                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 ${
+                      status?.pcAllowed
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-slate-500/15 text-[var(--kora-text-muted)]'
+                    }`}
+                  >
+                    {status?.pcAllowed
+                      ? status.pcServerStatus?.stateLabel || 'PC 연결됨'
+                      : '연결 대기'}
+                  </span>
                 </div>
-              )}
-            </section>
 
-            {/* Hairline-Divided ElevenLabs Voice List */}
-            <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
-              {filteredElVoices.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[var(--kora-text-muted)]">
-                  {elVoicesLoading
-                    ? '목소리 목록을 불러오는 중...'
-                    : '위에서 API 키를 입력하고 불러오기를 눌러 주세요.'}
-                </div>
-              ) : (
-                filteredElVoices.slice(0, 60).map((voice) => {
-                  const isUsed =
-                    activeProfile.mode === 'elevenlabs_direct' &&
-                    activeProfile.elevenLabsVoiceId === voice.voiceId;
-                  const saving = elSavingVoiceId === voice.voiceId;
-                  const playing = elPlayingVoiceId === voice.voiceId;
-
-                  return (
-                    <div key={voice.voiceId} className="p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
-                              {voice.name}
+                {/* Inference Device Hardware Status (GPU / CUDA / CPU) */}
+                <div className="p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="kora-glass-tile rounded-xl p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                          PC 그래픽 장치
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                          {gpuBackendBadge}
+                          {pcCudaVersion ? ` ${pcCudaVersion}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                        {pcGpuInfo?.deviceName || (status?.pcAllowed ? 'CPU 추론 모드' : '감지 대기 중')}
+                      </p>
+                      {vramTotalGb && (
+                        <div className="space-y-1 pt-0.5">
+                          <div className="flex items-center justify-between text-[10.5px] text-[var(--kora-text-muted)] tabular-nums">
+                            <span>VRAM</span>
+                            <span>
+                              {vramUsedGb} / {vramTotalGb} GB ({vramPct}%)
                             </span>
-                            {isUsed && (
-                              <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold shrink-0">
-                                사용 중
-                              </span>
-                            )}
+                          </div>
+                          <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-300"
+                              style={{ width: `${vramPct}%` }}
+                            />
                           </div>
                         </div>
-                        {voice.previewUrl && (
-                          <button
-                            type="button"
-                            onClick={() => void handlePreviewElevenLabs(voice)}
-                            aria-label={`${voice.name} 미리듣기`}
-                            className="h-8 w-8 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] flex items-center justify-center text-[var(--kora-text-secondary)] shrink-0"
-                          >
-                            {playing ? (
-                              <Square className="w-3 h-3 fill-current text-rose-500" />
-                            ) : (
-                              <Play className="w-3 h-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
+                      )}
+                    </div>
 
-                      {/* 2 Slim Buttons: [내 목소리로 저장] / [바로 쓰기] */}
-                      <div className="grid grid-cols-2 gap-1.5">
+                    <div className="kora-glass-tile rounded-xl p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                          음성 추론 장치 · CPU
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
+                          음성 {audioInferenceBackend}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                        {pcCpuModel || 'PC 프로세서'}
+                      </p>
+                      <p className="text-[10.5px] text-[var(--kora-text-muted)] tabular-nums">
+                        {pcCpuCores > 0 ? `${pcCpuCores}스레드` : '시스템 기본'}
+                        {pcAudioRaw?.zonosServerRunning ? ' · 음성 엔진 실행 중' : ' · 대기 상태'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Voice Bank Storage Folder Path */}
+                  {pcBankFolderPath && (
+                    <div className="kora-glass-tile rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                          보이스 보관함 경로
+                        </p>
+                        <p
+                          title={pcBankFolderPath}
+                          className="text-[11px] font-mono text-[var(--kora-text-secondary)] truncate mt-0.5"
+                        >
+                          {pcBankFolderPath}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          disabled={saving}
-                          onClick={() => void handleSaveElevenLabsToMyVoices(voice)}
-                          className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-xs font-medium text-[var(--kora-text)] inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                          onClick={() => void handleCopyPath('voice-bank-dir', pcBankFolderPath)}
+                          aria-label="보관함 경로 복사"
+                          className="h-7 w-7 rounded-lg kora-btn-glass flex items-center justify-center text-[var(--kora-text-secondary)]"
                         >
-                          {saving ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          {copiedPathId === 'voice-bank-dir' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-500" />
                           ) : (
-                            <Download className="w-3.5 h-3.5" />
+                            <Copy className="w-3.5 h-3.5" />
                           )}
-                          <span className="truncate">{saving ? '저장 중...' : '내 목소리로 저장'}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleUseElevenLabsNow(voice)}
-                          className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 ${
-                            isUsed
-                              ? 'border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                              : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                          }`}
+                          onClick={() => void handleOpenPcVoicesFolder()}
+                          className="h-7 px-2 rounded-lg kora-btn-glass text-[11px] font-semibold inline-flex items-center gap-1"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span className="truncate">{isUsed ? '사용 중' : '바로 쓰기'}</span>
+                          <FolderOpen className="w-3 h-3" />
+                          <span>열기</span>
                         </button>
                       </div>
                     </div>
-                  );
-                })
-              )}
-            </section>
+                  )}
+
+                  {/* Active PC Install Progress Bar */}
+                  {pcInstallStatus?.running && (
+                    <div className="rounded-xl border border-[var(--kora-accent)]/35 bg-[var(--kora-accent-soft)] p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--kora-accent-text)] truncate">
+                          {pcInstallStatus.message || `${pcInstallStatus.artifactName || '음성 모델'} 설치 중...`}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-semibold tabular-nums text-[var(--kora-accent-text)]">
+                            {Math.round(pcInstallStatus.percent || 0)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelPcInstall()}
+                            className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[10.5px] font-semibold"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-300"
+                          style={{ width: `${Math.max(4, Math.min(100, Math.round(pcInstallStatus.percent || 4)))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Loaded / Installed PC Voice Models List */}
+                {mergedPcModels.length > 0 && (
+                  <div className="divide-y divide-[var(--kora-border)]">
+                    {mergedPcModels.map((model) => {
+                      const sizeLabel =
+                        formatBytesHuman(model.sizeBytes) || model.sizeHint || '용량 확인 중';
+                      const statusText =
+                        model.status === 'running'
+                          ? '실행 중'
+                          : model.installed
+                            ? model.active
+                              ? '활성 · 준비됨'
+                              : '준비됨'
+                            : '미설치';
+                      const installingThis =
+                        pcInstallingId === model.id ||
+                        (pcInstallStatus?.running && pcInstallStatus.artifactId === model.id);
+
+                      return (
+                        <div key={model.id} className="px-4 py-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex items-center gap-1.5">
+                              <HardDrive className="w-3.5 h-3.5 text-[var(--kora-text-muted)] shrink-0" />
+                              <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                                {model.name}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] shrink-0">
+                                {formatCategoryLabel(model.category)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums">
+                                {sizeLabel}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  model.status === 'running'
+                                    ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                                    : model.installed
+                                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                                      : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
+                                }`}
+                              >
+                                {statusText}
+                              </span>
+                              {!model.installed && status?.pcAllowed && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(pcInstallStatus?.running) || installingThis}
+                                  onClick={() => void handleInstallPcArtifact(model.id, model.name)}
+                                  className="h-7 px-2 rounded-lg kora-btn-primary text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  {installingThis ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3 h-3" />
+                                  )}
+                                  <span>받기</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {model.path && (
+                            <div className="flex items-center justify-between gap-2 pl-5">
+                              <p
+                                title={model.path}
+                                className="text-[10.5px] font-mono text-[var(--kora-text-muted)] truncate"
+                              >
+                                {model.path}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyPath(model.id, model.path!)}
+                                aria-label={`${model.name} 경로 복사`}
+                                className="text-[10px] text-[var(--kora-accent-text)] hover:underline shrink-0"
+                              >
+                                {copiedPathId === model.id ? '복사됨' : '경로 복사'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
-        )}
+
+          {/* ==================== RIGHT PANEL: Live Test + Waveform + Voice Tuning + ElevenLabs ==================== */}
+          <div
+            data-testid="voice-studio-right-panel"
+            className="space-y-4 min-w-0"
+          >
+            {/* 1) Live Pronunciation Test + Waveform & Playback Controls */}
+            <section
+              data-testid="voice-studio-preview-panel"
+              aria-label="실시간 발음 테스트"
+              className="kora-surface rounded-2xl divide-y divide-[var(--kora-border)] overflow-hidden"
+            >
+              {/* Active Voice & Play/Cancel Header */}
+              <div className="px-4 py-3 flex items-center justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[var(--kora-text-muted)]">
+                      {selectedCharacter ? `${selectedCharacter.name} · 사용 중` : '사용 중'}
+                    </span>
+                    {status?.ttsState?.engineLabel && (
+                      <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] truncate max-w-[160px]">
+                        {status.ttsState.engineLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[14px] font-bold text-[var(--kora-text)] truncate mt-0.5">
+                    {activeVoiceSummary}
+                  </p>
+                </div>
+
+                {synthesizing ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs font-medium text-[var(--kora-accent-text)] inline-flex items-center gap-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span className="hidden sm:inline">목소리 만드는 중...</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSpeakSentence()}
+                      className="h-9 px-3 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-semibold inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>취소</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSpeakSentence()}
+                    className="h-9 px-3.5 rounded-xl kora-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>문장 읽어보기</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Waveform & Playback Control Strip */}
+              <div
+                data-testid="voice-studio-waveform"
+                className="px-4 py-3 bg-black/[0.02] dark:bg-white/[0.02] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--kora-text-secondary)]">
+                    <Activity
+                      className={`w-3.5 h-3.5 ${
+                        isAnyAudioActive ? 'text-[var(--kora-accent-text)] animate-pulse' : 'text-[var(--kora-text-muted)]'
+                      }`}
+                    />
+                    <span>
+                      {synthesizing
+                        ? '실시간 음성 합성 · 재생 중'
+                        : playingOriginalId || elPlayingVoiceId || stagedPlaying
+                          ? '원본 샘플 재생 중'
+                          : '파형 모니터 · 재생 대기'}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[11px] font-semibold text-[var(--kora-text-muted)] tabular-nums">
+                      {formatElapsedTime(playbackElapsedSec)}
+                    </span>
+                    {(playingOriginalId || elPlayingVoiceId || stagedPlaying) && (
+                      <button
+                        type="button"
+                        onClick={stopOriginalAudio}
+                        className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[10.5px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>정지</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* 32-Bar Responsive Audio Waveform */}
+                <div
+                  aria-hidden="true"
+                  className="h-11 px-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)] flex items-center justify-between gap-[3px] overflow-hidden"
+                >
+                  {WAVEFORM_BASE_BARS.map((heightPct, idx) => (
+                    <span
+                      key={idx}
+                      className={`flex-1 rounded-full transition-opacity ${
+                        isAnyAudioActive
+                          ? 'bg-[var(--kora-accent)] voice-wave-bar-active'
+                          : 'bg-[var(--kora-text-muted)]/35'
+                      }`}
+                      style={{
+                        height: `${isAnyAudioActive ? Math.max(24, heightPct) : Math.max(18, Math.round(heightPct * 0.52))}%`,
+                        animationDelay: isAnyAudioActive ? `${(idx % 8) * 90}ms` : undefined,
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Test Sentence Editor (Collapsible on Mobile, Always Open on Desktop lg:) */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setTestTextOpen((v) => !v)}
+                  className="lg:hidden w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs text-[var(--kora-text-muted)] hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                >
+                  <span className="truncate">
+                    테스트 문장: <span className="text-[var(--kora-text-secondary)]">{sampleText}</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${testTextOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                <div
+                  className={`${
+                    testTextOpen ? 'block' : 'hidden lg:block'
+                  } px-4 py-3 space-y-2.5 border-t border-[var(--kora-border)] lg:border-t-0`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-[var(--kora-text-muted)]">
+                      프리셋 테스트 문장
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PREVIEW_SAMPLE_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSampleText(p.text);
+                            persistPreviewSample(p.text);
+                          }}
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border ${
+                            sampleText.trim() === p.text
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
+                              : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={sampleText}
+                    onChange={(e) => handleSampleTextChange(e.target.value)}
+                    onBlur={() => persistPreviewSample(sampleText)}
+                    placeholder="읽어볼 한국어 테스트 문장을 입력해 주세요"
+                    className="kora-input w-full px-3 py-2 rounded-xl text-xs leading-relaxed resize-y"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* 2) Voice Fine-Tuning Controls (Speed, Pitch, Reading Scope, Steps, Auto-Read) */}
+            <section
+              data-testid="voice-studio-tuning-panel"
+              aria-label="음성 세부 조정"
+              className={`kora-surface rounded-2xl overflow-hidden divide-y divide-[var(--kora-border)] ${
+                mainTab === 'elevenlabs' ? 'hidden lg:block' : 'block'
+              }`}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                  <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
+                    음성 세부 조정
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleResetTuning()}
+                  className="h-7 px-2 rounded-lg kora-btn-glass text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>기본값</span>
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Speed Slider */}
+                  <label className="space-y-1.5 block">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--kora-text)]">말하기 속도</span>
+                      <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                        {effectiveSpeed.toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="말하기 속도"
+                      min={0.5}
+                      max={2.0}
+                      step={0.05}
+                      value={effectiveSpeed}
+                      onChange={(e) => {
+                        const nextSpeed = Number(e.target.value);
+                        if (selectedCharacter) {
+                          void updateSelectedCharacterProfile({ speed: nextSpeed });
+                        }
+                      }}
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-[10px] text-[var(--kora-text-muted)] tabular-nums">
+                      <span>0.5x 느리게</span>
+                      <span>1.0x 보통</span>
+                      <span>2.0x 빠르게</span>
+                    </div>
+                  </label>
+
+                  {/* Tone / Pitch Slider */}
+                  <label className="space-y-1.5 block">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--kora-text)]">목소리 톤</span>
+                      <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                        {effectivePitch.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="목소리 톤"
+                      min={0.5}
+                      max={1.5}
+                      step={0.05}
+                      value={effectivePitch}
+                      onChange={(e) => {
+                        const nextPitch = Number(e.target.value);
+                        if (selectedCharacter) {
+                          void updateSelectedCharacterProfile({ pitch: nextPitch });
+                        }
+                      }}
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-[10px] text-[var(--kora-text-muted)] tabular-nums">
+                      <span>0.5 낮게</span>
+                      <span>1.0 기본</span>
+                      <span>1.5 높게</span>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Reading Scope + Quality Steps */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] font-semibold text-[var(--kora-text-secondary)] block">
+                      대사 읽기 범위
+                    </span>
+                    <select
+                      aria-label="대사 읽기 범위"
+                      value={effectiveReadingScope}
+                      onChange={(e) => {
+                        const next = fromReadingScopeValue(e.target.value as ReadingScopeValue);
+                        void updateRoutingPatch({
+                          readNarrationByDefault: next.readNarration,
+                          quoteFilter: next.quoteFilter,
+                        });
+                        if (selectedCharacter) {
+                          void updateSelectedCharacterProfile({
+                            readNarration: next.readNarration,
+                            quoteFilter: next.quoteFilter,
+                          });
+                        }
+                      }}
+                      className="kora-input w-full h-9 px-2.5 rounded-lg text-xs font-medium"
+                    >
+                      {READING_SCOPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 block">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[var(--kora-text-secondary)]">
+                        기본 한국어 선명도
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--kora-text-muted)] tabular-nums">
+                        {effectiveSteps}단계
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="기본 한국어 선명도"
+                      min={4}
+                      max={12}
+                      step={1}
+                      value={effectiveSteps}
+                      onChange={(e) =>
+                        void updateRoutingPatch({ supertonicSteps: Number(e.target.value) })
+                      }
+                      className="w-full mt-1.5"
+                    />
+                  </label>
+                </div>
+
+                {/* Auto-play replies toggle */}
+                <div className="pt-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--kora-text)]">
+                      대화 답변 자동 낭독
+                    </p>
+                    <p className="text-[11px] text-[var(--kora-text-muted)]">
+                      캐릭터가 대답하면 선택한 목소리로 바로 읽어줍니다
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(effectiveAutoRead)}
+                    onClick={() => {
+                      const nextVal = !effectiveAutoRead;
+                      void updateRoutingPatch({ autoPlayAssistantReplies: nextVal });
+                      if (selectedCharacter) {
+                        void updateSelectedCharacterProfile({ autoPlayReplies: nextVal });
+                      }
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                      effectiveAutoRead ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                        effectiveAutoRead ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* 3) External Voice Integration (Always in Right Column on Desktop, Tab 2 on Mobile) */}
+            <div className={mainTab === 'elevenlabs' ? 'block' : 'hidden lg:block'}>
+              {renderElevenLabsSection(true)}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Rename Voice Dialog */}
@@ -1729,7 +2795,7 @@ export const App: React.FC = () => {
                 type="button"
                 disabled={renameBusy || !renameDraft.trim()}
                 onClick={() => void handleConfirmRename()}
-                className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold disabled:opacity-45"
+                className="h-8 px-3 rounded-lg kora-btn-primary text-xs font-semibold disabled:opacity-45"
               >
                 {renameBusy ? '저장 중...' : '저장'}
               </button>
