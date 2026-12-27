@@ -1522,6 +1522,8 @@ export interface RonaVoiceInstallStatus {
   message?: string;
   error?: string;
   completedIds?: string[];
+  cancelled?: boolean;
+  finishedAt?: number | null;
 }
 
 export interface RonaVoiceStatusSnapshot {
