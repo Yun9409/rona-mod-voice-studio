@@ -36,6 +36,7 @@ import type {
   RonaCharacterVoiceProfile,
   RonaElevenLabsAccountVoice,
   RonaElevenLabsModelChoice,
+  RonaElevenLabsModelInfo,
   RonaSpeechQuoteFilterChoice,
   RonaVoiceBankEntry,
   RonaVoiceCatalogSnapshot,
@@ -115,12 +116,87 @@ const PREVIEW_SAMPLE_PRESETS: ReadonlyArray<{ id: string; label: string; text: s
   },
 ];
 
-const ELEVENLABS_MODEL_OPTIONS: ReadonlyArray<{ value: RonaElevenLabsModelChoice; label: string }> = [
-  { value: 'eleven_flash_v2_5', label: 'Flash v2.5 · 한국어 빠른 응답' },
-  { value: 'eleven_turbo_v2_5', label: 'Turbo v2.5 · 균형 품질' },
-  { value: 'eleven_multilingual_v2', label: 'Multilingual v2 · 자연스러운 억양' },
-  { value: 'eleven_v3', label: 'v3 · 고표현' },
+const ELEVENLABS_STATIC_MODELS: ReadonlyArray<RonaElevenLabsModelInfo> = [
+  {
+    id: 'eleven_v4',
+    name: 'Eleven v4',
+    label: 'Eleven v4 · 최고 감정 · 90+ 언어',
+    supportsAudioTags: true,
+    voiceSettingsMode: 'v4',
+  },
+  {
+    id: 'eleven_v4_turbo',
+    name: 'Eleven v4 Turbo',
+    label: 'Eleven v4 Turbo · 실시간 ~100ms · 표현력',
+    supportsAudioTags: true,
+    voiceSettingsMode: 'v4',
+  },
+  {
+    id: 'eleven_v3',
+    name: 'Eleven v3',
+    label: 'Eleven v3 · 표현력 · 오디오 태그',
+    supportsAudioTags: true,
+    voiceSettingsMode: 'v3',
+  },
+  {
+    id: 'eleven_v3_conversational',
+    name: 'Eleven v3 Conversational',
+    label: 'Eleven v3 Conversational · 대화 특화',
+    supportsAudioTags: true,
+    voiceSettingsMode: 'v3',
+  },
+  {
+    id: 'eleven_flash_v2_5',
+    name: 'Eleven Flash v2.5',
+    label: 'Eleven Flash v2.5 · 초고속 · 32 언어',
+    supportsAudioTags: false,
+    voiceSettingsMode: 'v2',
+  },
+  {
+    id: 'eleven_multilingual_v2',
+    name: 'Eleven Multilingual v2',
+    label: 'Eleven Multilingual v2 · 장문 안정',
+    supportsAudioTags: false,
+    voiceSettingsMode: 'v2',
+  },
 ];
+
+const KNOWN_EL_MODELS = new Set<string>([
+  ...ELEVENLABS_STATIC_MODELS.map((m) => m.id),
+  'eleven_turbo_v2_5',
+]);
+
+function getElModelCaps(raw?: string | null) {
+  const m = String(normalizeElevenLabsModel(raw)).toLowerCase();
+  if (m.startsWith('eleven_v4')) {
+    return {
+      mode: 'v4' as const,
+      supportsAudioTags: true,
+      supportsStability: true,
+      supportsSimilarity: true,
+      supportsStyle: false,
+      supportsSpeed: false,
+    };
+  }
+  if (m.startsWith('eleven_v3')) {
+    return {
+      mode: 'v3' as const,
+      supportsAudioTags: true,
+      supportsStability: true,
+      supportsSimilarity: false,
+      supportsStyle: false,
+      supportsSpeed: false,
+    };
+  }
+  return {
+    mode: 'v2' as const,
+    supportsAudioTags: false,
+    supportsStability: true,
+    supportsSimilarity: true,
+    supportsStyle: true,
+    supportsSpeed: true,
+  };
+}
 
 type ReadingScopeValue = 'normal' | 'double' | 'single' | 'both' | 'all_narration';
 
@@ -139,9 +215,9 @@ const WAVEFORM_BASE_BARS = [
 
 function normalizeElevenLabsModel(raw?: string | null): RonaElevenLabsModelChoice {
   const value = (raw || '').trim();
-  if (value === 'eleven_v4_turbo' || value === 'eleven_turbo_v2_5') return 'eleven_turbo_v2_5';
-  if (value === 'eleven_multilingual_v2') return 'eleven_multilingual_v2';
-  if (value === 'eleven_v3') return 'eleven_v3';
+  if (!value) return 'eleven_flash_v2_5';
+  if (KNOWN_EL_MODELS.has(value)) return value;
+  if (/^eleven_[a-z0-9_.-]{2,64}$/i.test(value)) return value;
   return 'eleven_flash_v2_5';
 }
 
@@ -451,14 +527,15 @@ interface VoiceEmotionTestChip {
 const VOICE_EMOTION_TEST_CHIPS: ReadonlyArray<VoiceEmotionTestChip> = [
   { key: 'neutral', label: '기본', hint: '기본 속도 · 톤 그대로 재생' },
   { key: 'happy', label: '기쁨', hint: '경쾌하고 밝은 호흡 (+6% 속도)' },
+  { key: 'laugh', label: '웃음', hint: '환한 웃음 ([laughs] 태그 연동)' },
   { key: 'sad', label: '슬픔', hint: '차분하고 여운 있는 호흡 (-8% 속도)' },
   { key: 'angry', label: '화남', hint: '또렷하고 힘 있는 발화 (+6% 속도)' },
   { key: 'contempt', label: '경멸', hint: '차갑고 절제된 톤 (-6% 속도)' },
-  { key: 'shy', label: '수줍음', hint: '조심스럽고 부드러운 호흡 (-6% 속도)' },
+  { key: 'shy', label: '수줍음', hint: '속삭이듯 조심스러운 호흡 ([whispers])' },
   { key: 'surprised', label: '놀람', hint: '탄력 있고 빠른 반응 (+8% 속도)' },
   { key: 'serious', label: '진지', hint: '낮고 또박또박한 톤 (-5% 속도)' },
   { key: 'seductive', label: '유혹', hint: '나직하고 여유로운 호흡 (-8% 속도)', sensitive: true },
-  { key: 'intimate', label: '밀착', hint: '속삭이듯 잔잔한 호흡 (-9% 속도)', sensitive: true },
+  { key: 'intimate', label: '밀착', hint: '속삭이듯 잔잔한 호흡 ([whispers])', sensitive: true },
 ];
 
 /**
@@ -531,6 +608,7 @@ export const App: React.FC = () => {
   // ElevenLabs state
   const [elApiKey, setElApiKey] = useState('');
   const [elVoices, setElVoices] = useState<RonaElevenLabsAccountVoice[]>([]);
+  const [elModels, setElModels] = useState<RonaElevenLabsModelInfo[]>([...ELEVENLABS_STATIC_MODELS]);
   const [elVoicesLoading, setElVoicesLoading] = useState(false);
   const [elFilterTab, setElFilterTab] = useState<'custom' | 'all'>('custom');
   const [elSearchQuery, setElSearchQuery] = useState('');
@@ -623,6 +701,16 @@ export const App: React.FC = () => {
         if (!res.ok) throw new Error(res.error || '일레븐랩스 목소리 목록을 불러오지 못했습니다.');
         const list = Array.isArray(res.voices) ? res.voices : [];
         setElVoices(list);
+        if (window.rona?.voice?.listElevenLabsModels) {
+          void window.rona.voice
+            .listElevenLabsModels({ apiKey: key, forceRefresh: opts?.forceRefresh === true })
+            .then((mRes) => {
+              if (mRes?.ok && Array.isArray(mRes.models) && mRes.models.length > 0) {
+                setElModels(mRes.models);
+              }
+            })
+            .catch(() => {});
+        }
         if (!list.some((v) => v.isCustom) && list.length > 0) setElFilterTab('all');
         if (!opts?.silent) showToast(`일레븐랩스 목소리 ${list.length}개를 불러왔습니다.`);
       } catch (err) {
@@ -1157,6 +1245,25 @@ export const App: React.FC = () => {
       ? activeProfile.autoPlayReplies
       : routing.autoPlayAssistantReplies;
   const effectiveSteps = Math.max(4, Math.min(12, Math.round(routing.supertonicSteps || 6)));
+  const activeElModelId = normalizeElevenLabsModel(activeProfile.elevenLabsModelId || routing.elevenLabsModelId);
+  const activeElCaps = getElModelCaps(activeElModelId);
+  const isUsingElevenLabs =
+    mainTab === 'elevenlabs' ||
+    activeProfile.mode === 'elevenlabs_direct' ||
+    routing.ttsProvider === 'elevenlabs_direct';
+  const effectiveElStability =
+    typeof routing.elevenLabsStability === 'number' && Number.isFinite(routing.elevenLabsStability)
+      ? Math.max(0, Math.min(1, routing.elevenLabsStability))
+      : 0.5;
+  const effectiveElSimilarity =
+    typeof routing.elevenLabsSimilarityBoost === 'number' && Number.isFinite(routing.elevenLabsSimilarityBoost)
+      ? Math.max(0, Math.min(1, routing.elevenLabsSimilarityBoost))
+      : 0.78;
+  const effectiveElStyle =
+    typeof routing.elevenLabsStyle === 'number' && Number.isFinite(routing.elevenLabsStyle)
+      ? Math.max(0, Math.min(1, routing.elevenLabsStyle))
+      : 0;
+  const effectiveElAudioTags = routing.elevenLabsAudioTagsEnabled !== false;
 
   const handleCopyPath = async (id: string, text: string) => {
     if (!text) return;
@@ -1768,15 +1875,15 @@ export const App: React.FC = () => {
             value={elApiKey}
             onChange={(e) => setElApiKey(e.target.value)}
             placeholder="일레븐랩스 API 키 입력"
-            className="kora-input flex-1 min-w-0 h-9 px-3 rounded-lg text-xs"
+            className="kora-input flex-1 min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px]"
           />
           <button
             type="button"
             disabled={elVoicesLoading}
             onClick={() => void loadElevenLabsVoices({ forceRefresh: true })}
-            className="h-9 px-3 rounded-lg kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+            className="min-h-[44px] px-3.5 rounded-xl kora-btn-primary text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            {elVoicesLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {elVoicesLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             <span>불러오기</span>
           </button>
         </div>
@@ -1784,7 +1891,7 @@ export const App: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="일레븐랩스 합성 모델"
-            value={normalizeElevenLabsModel(activeProfile.elevenLabsModelId || routing.elevenLabsModelId)}
+            value={activeElModelId}
             onChange={(e) => {
               const nextModel = normalizeElevenLabsModel(e.target.value);
               void updateRoutingPatch({ elevenLabsModelId: nextModel });
@@ -1792,21 +1899,21 @@ export const App: React.FC = () => {
                 void updateSelectedCharacterProfile({ elevenLabsModelId: nextModel });
               }
             }}
-            className="kora-input h-8 px-2.5 rounded-lg text-xs font-medium flex-1 min-w-[160px]"
+            className="kora-input min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] font-medium flex-1 min-w-[180px]"
           >
-            {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
+            {elModels.map((opt) => (
+              <option key={opt.id} value={opt.id}>
                 {opt.label}
               </option>
             ))}
           </select>
 
           {elVoices.length > 0 && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="grid grid-cols-2 gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setElFilterTab('custom')}
-                className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
+                className={`min-h-[42px] px-3 rounded-xl text-[13px] font-medium whitespace-nowrap ${
                   elFilterTab === 'custom'
                     ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                     : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -1817,13 +1924,156 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setElFilterTab('all')}
-                className={`h-8 px-2.5 rounded-lg text-xs font-medium ${
+                className={`min-h-[42px] px-3 rounded-xl text-[13px] font-medium whitespace-nowrap ${
                   elFilterTab === 'all'
                     ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                     : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
                 }`}
               >
                 전체
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* ElevenLabs Model-Aware Parameters & Audio Tags */}
+        <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]/50 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-semibold text-[var(--kora-text)]">
+              모델 세부 설정
+            </span>
+            <span className="text-[12px] text-[var(--kora-text-muted)] whitespace-nowrap">
+              {activeElCaps.mode === 'v4'
+                ? 'v4 규격 (안정성 · 유사도)'
+                : activeElCaps.mode === 'v3'
+                  ? 'v3 규격 (3단계 안정성)'
+                  : 'v2 규격'}
+            </span>
+          </div>
+
+          {activeElCaps.supportsStability && (
+            activeElCaps.mode === 'v3' ? (
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { val: 0, label: '창의적 (0%)' },
+                    { val: 0.5, label: '균형 (50%)' },
+                    { val: 1, label: '안정 (100%)' },
+                  ] as const
+                ).map((step) => {
+                  const selected = Math.abs(effectiveElStability - step.val) < 0.25;
+                  return (
+                    <button
+                      key={step.val}
+                      type="button"
+                      onClick={() => void updateRoutingPatch({ elevenLabsStability: step.val })}
+                      className={`min-h-[42px] px-2 rounded-xl text-[12px] font-semibold whitespace-nowrap ${
+                        selected
+                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {step.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <label className="space-y-1 block">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium text-[var(--kora-text)]">안정성</span>
+                  <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                    {Math.round(effectiveElStability * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="일레븐랩스 안정성"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={effectiveElStability}
+                  onChange={(e) =>
+                    void updateRoutingPatch({ elevenLabsStability: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </label>
+            )
+          )}
+
+          {activeElCaps.supportsSimilarity && (
+            <label className="space-y-1 block">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-medium text-[var(--kora-text)]">목소리 유사도</span>
+                <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                  {Math.round(effectiveElSimilarity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="일레븐랩스 목소리 유사도"
+                min={0}
+                max={1}
+                step={0.05}
+                value={effectiveElSimilarity}
+                onChange={(e) =>
+                  void updateRoutingPatch({ elevenLabsSimilarityBoost: Number(e.target.value) })
+                }
+                className="w-full"
+              />
+            </label>
+          )}
+
+          {activeElCaps.supportsStyle && (
+            <label className="space-y-1 block">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-medium text-[var(--kora-text)]">스타일 강조</span>
+                <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                  {Math.round(effectiveElStyle * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="일레븐랩스 스타일 강조"
+                min={0}
+                max={1}
+                step={0.05}
+                value={effectiveElStyle}
+                onChange={(e) =>
+                  void updateRoutingPatch({ elevenLabsStyle: Number(e.target.value) })
+                }
+                className="w-full"
+              />
+            </label>
+          )}
+
+          {activeElCaps.supportsAudioTags && (
+            <div className="pt-1.5 border-t border-[var(--kora-border)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-[var(--kora-text)]">
+                  감정 오디오 태그 연동
+                </p>
+                <p className="text-[12px] text-[var(--kora-text-muted)]">
+                  감정에 맞춰 [whispers] · [laughs] 등 연출 태그 자동 반영
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={effectiveElAudioTags}
+                onClick={() =>
+                  void updateRoutingPatch({ elevenLabsAudioTagsEnabled: !effectiveElAudioTags })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  effectiveElAudioTags ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    effectiveElAudioTags ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                  }`}
+                />
               </button>
             </div>
           )}
@@ -3461,73 +3711,77 @@ export const App: React.FC = () => {
               </div>
 
               <div className="p-4 space-y-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {/* Speed Slider (Piecewise symmetric: exact 50% center === 1.00x) */}
-                  <label className="space-y-1.5 block">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[var(--kora-text)]">말하기 속도</span>
-                      <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
-                        {effectiveSpeed.toFixed(2)}x
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="말하기 속도"
-                      data-testid="voice-speed-slider"
-                      min={0}
-                      max={200}
-                      step={5}
-                      value={speedToSliderPos(effectiveSpeed)}
-                      onChange={(e) => {
-                        const nextSpeed = sliderPosToSpeed(Number(e.target.value));
-                        if (selectedCharacter) {
-                          void updateSelectedCharacterProfile({ speed: nextSpeed });
-                        }
-                      }}
-                      className="w-full"
-                    />
-                    <div className="flex justify-between text-[10px] text-[var(--kora-text-muted)] tabular-nums">
-                      <span>0.5x 느리게</span>
-                      <span>1.0x 보통</span>
-                      <span>2.0x 빠르게</span>
-                    </div>
-                  </label>
+                {!(isUsingElevenLabs && !activeElCaps.supportsSpeed) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {/* Speed Slider (Piecewise symmetric: exact 50% center === 1.00x) */}
+                    <label className="space-y-1.5 block">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-semibold text-[var(--kora-text)]">말하기 속도</span>
+                        <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                          {effectiveSpeed.toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="말하기 속도"
+                        data-testid="voice-speed-slider"
+                        min={0}
+                        max={200}
+                        step={5}
+                        value={speedToSliderPos(effectiveSpeed)}
+                        onChange={(e) => {
+                          const nextSpeed = sliderPosToSpeed(Number(e.target.value));
+                          if (selectedCharacter) {
+                            void updateSelectedCharacterProfile({ speed: nextSpeed });
+                          }
+                        }}
+                        className="w-full"
+                      />
+                      <div className="flex justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                        <span>0.5x 느리게</span>
+                        <span>1.0x 보통</span>
+                        <span>2.0x 빠르게</span>
+                      </div>
+                    </label>
 
-                  {/* Tone / Pitch Slider */}
-                  <label className="space-y-1.5 block">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[var(--kora-text)]">목소리 톤</span>
-                      <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
-                        {effectivePitch.toFixed(2)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="목소리 톤"
-                      min={0.5}
-                      max={1.5}
-                      step={0.05}
-                      value={effectivePitch}
-                      onChange={(e) => {
-                        const nextPitch = Number(e.target.value);
-                        if (selectedCharacter) {
-                          void updateSelectedCharacterProfile({ pitch: nextPitch });
-                        }
-                      }}
-                      className="w-full"
-                    />
-                    <div className="flex justify-between text-[10px] text-[var(--kora-text-muted)] tabular-nums">
-                      <span>0.5 낮게</span>
-                      <span>1.0 기본</span>
-                      <span>1.5 높게</span>
-                    </div>
-                  </label>
-                </div>
+                    {/* Tone / Pitch Slider (hidden for ElevenLabs direct v3/v4) */}
+                    {!isUsingElevenLabs && (
+                      <label className="space-y-1.5 block">
+                        <div className="flex items-center justify-between text-[13px]">
+                          <span className="font-semibold text-[var(--kora-text)]">목소리 톤</span>
+                          <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                            {effectivePitch.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="목소리 톤"
+                          min={0.5}
+                          max={1.5}
+                          step={0.05}
+                          value={effectivePitch}
+                          onChange={(e) => {
+                            const nextPitch = Number(e.target.value);
+                            if (selectedCharacter) {
+                              void updateSelectedCharacterProfile({ pitch: nextPitch });
+                            }
+                          }}
+                          className="w-full"
+                        />
+                        <div className="flex justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                          <span>0.5 낮게</span>
+                          <span>1.0 기본</span>
+                          <span>1.5 높게</span>
+                        </div>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 {/* Reading Scope + Quality Steps */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <label className="space-y-1 block">
-                    <span className="text-[11px] font-semibold text-[var(--kora-text-secondary)] block">
+                    <span className="text-[12px] font-semibold text-[var(--kora-text-secondary)] block">
                       대사 읽기 범위
                     </span>
                     <select
@@ -3546,7 +3800,7 @@ export const App: React.FC = () => {
                           });
                         }
                       }}
-                      className="kora-input w-full h-9 px-2.5 rounded-lg text-xs font-medium"
+                      className="kora-input w-full min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] font-medium"
                     >
                       {READING_SCOPE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -3556,28 +3810,30 @@ export const App: React.FC = () => {
                     </select>
                   </label>
 
-                  <label className="space-y-1 block">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[var(--kora-text-secondary)]">
-                        기본 한국어 선명도
-                      </span>
-                      <span className="font-mono font-semibold text-[var(--kora-text-muted)] tabular-nums">
-                        {effectiveSteps}단계
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="기본 한국어 선명도"
-                      min={4}
-                      max={12}
-                      step={1}
-                      value={effectiveSteps}
-                      onChange={(e) =>
-                        void updateRoutingPatch({ supertonicSteps: Number(e.target.value) })
-                      }
-                      className="w-full mt-1.5"
-                    />
-                  </label>
+                  {!isUsingElevenLabs && (
+                    <label className="space-y-1 block">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="font-semibold text-[var(--kora-text-secondary)]">
+                          기본 한국어 선명도
+                        </span>
+                        <span className="font-mono font-semibold text-[var(--kora-text-muted)] tabular-nums">
+                          {effectiveSteps}단계
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="기본 한국어 선명도"
+                        min={4}
+                        max={12}
+                        step={1}
+                        value={effectiveSteps}
+                        onChange={(e) =>
+                          void updateRoutingPatch({ supertonicSteps: Number(e.target.value) })
+                        }
+                        className="w-full mt-2"
+                      />
+                    </label>
+                  )}
                 </div>
 
                 {/* Auto-play replies toggle */}
