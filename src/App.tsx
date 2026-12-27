@@ -566,6 +566,7 @@ export const App: React.FC = () => {
   const sampleDebounceRef = useRef<number | null>(null);
   const sampleInitializedRef = useRef(false);
   const autoFetchedElKeyRef = useRef<string>('');
+  const lastSyncedElKeyRef = useRef<string>('');
   const toastTimerRef = useRef<number | null>(null);
   const cancelSynthRequestedRef = useRef(false);
 
@@ -769,7 +770,13 @@ export const App: React.FC = () => {
         ) {
           setPreferredTarget('pc');
         }
-        setElApiKey((prev) => (prev ? prev : normalizedRt.elevenLabsApiKey || ''));
+        const syncedKey = (normalizedRt.elevenLabsApiKey || '').trim();
+        if (syncedKey && lastSyncedElKeyRef.current !== syncedKey) {
+          lastSyncedElKeyRef.current = syncedKey;
+          setElApiKey((prev) => (prev === syncedKey ? prev : syncedKey));
+        } else if (syncedKey) {
+          setElApiKey((prev) => (prev ? prev : syncedKey));
+        }
         if (!sampleInitializedRef.current) {
           sampleInitializedRef.current = true;
           const persistedSample = normalizedRt.previewSampleText?.trim();
@@ -1095,6 +1102,12 @@ export const App: React.FC = () => {
   const androidZonosBusy = Boolean(androidZonosDl?.active || androidZonosInstalling);
   const pcInstallStatus = status?.pcInstallStatus || catalog?.pcInstallStatus || null;
   const isDesktopApp = Boolean(status?.isDesktopApp);
+
+  useEffect(() => {
+    if (isDesktopApp) {
+      setEngineModelsOpen(true);
+    }
+  }, [isDesktopApp]);
   const isNativeAndroid = Boolean(status?.isNativeAndroid);
   const isMobileApp = Boolean(isNativeAndroid && !isDesktopApp);
   const pcConnected = Boolean(
@@ -1857,12 +1870,12 @@ export const App: React.FC = () => {
           <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
             외부 보이스 연동 · 일레븐랩스
           </h2>
-          <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+          <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
             보유 목소리를 바로 사용하거나 내 보이스 보관함에 샘플로 저장합니다
           </p>
         </div>
         {elVoices.length > 0 && (
-          <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold tabular-nums shrink-0">
+          <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold tabular-nums shrink-0">
             {elVoices.length}개
           </span>
         )}
@@ -2121,7 +2134,7 @@ export const App: React.FC = () => {
                         {voice.name}
                       </span>
                       {isUsed && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
                           사용 중
                         </span>
                       )}
@@ -2194,12 +2207,12 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <h1 className="text-[17px] font-bold text-[var(--kora-text)] truncate">보이스 스튜디오</h1>
                 {isPcDesktopMode && (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold">
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold">
                     PC 워크스페이스 · {audioInferenceBackend}
                   </span>
                 )}
               </div>
-              <p className="hidden lg:block text-[11.5px] text-[var(--kora-text-muted)] truncate">
+              <p className="hidden lg:block text-[12px] text-[var(--kora-text-muted)] truncate">
                 캐릭터 목소리 배정, 보관함 관리, PC 실행 환경 확인과 실시간 발음 테스트를 한 화면에서 작업합니다
               </p>
             </div>
@@ -2252,7 +2265,7 @@ export const App: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[13px] font-bold text-[var(--kora-text)]">목소리 생성 위치</h2>
-              <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold">
                 {effectiveExecutionTarget === 'phone' ? '이 폰에서 생성 중' : '연결된 PC에서 생성 중'}
               </span>
             </div>
@@ -2275,12 +2288,12 @@ export const App: React.FC = () => {
                     <span>이 폰에서 생성</span>
                   </span>
                   {effectiveExecutionTarget === 'phone' && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[10px] font-semibold shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold shrink-0">
                       선택됨
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--kora-text-secondary)] leading-snug">
+                <p className="text-[12px] text-[var(--kora-text-secondary)] leading-snug">
                   폰 자체 기능으로 오프라인에서도 바로 목소리를 만듭니다.
                 </p>
               </button>
@@ -2303,7 +2316,7 @@ export const App: React.FC = () => {
                     <span>연결된 PC에서 생성</span>
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${
                       effectiveExecutionTarget === 'pc'
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : pcConnected
@@ -2318,7 +2331,7 @@ export const App: React.FC = () => {
                         : 'PC 미연결'}
                   </span>
                 </div>
-                <p className="text-[11px] text-[var(--kora-text-secondary)] leading-snug">
+                <p className="text-[12px] text-[var(--kora-text-secondary)] leading-snug">
                   연결된 PC의 성능으로 더 빠르게 목소리를 만듭니다.
                 </p>
               </button>
@@ -2360,12 +2373,12 @@ export const App: React.FC = () => {
                     <h2 className="text-[13px] font-bold text-[var(--kora-text)]">
                       현재 사용 가능 상태 ({usingPcEnv ? 'PC 환경' : '이 폰 환경'})
                     </h2>
-                    <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    <p className="text-[12px] text-[var(--kora-text-muted)]">
                       필요한 모델을 받으면 기기에 맞는 최적 설정이 자동으로 적용됩니다.
                     </p>
                   </div>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums shrink-0 ${
+                    className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold tabular-nums shrink-0 ${
                       readyCount > 0
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                         : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
@@ -2382,11 +2395,11 @@ export const App: React.FC = () => {
                       className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)] px-2.5 py-2 space-y-0.5"
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[11.5px] font-semibold text-[var(--kora-text)] truncate">
+                        <span className="text-[12px] font-semibold text-[var(--kora-text)] truncate">
                           {item.label}
                         </span>
                         <span
-                          className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0 ${
+                          className={`px-1.5 py-0.5 rounded-full text-[12px] font-bold shrink-0 ${
                             item.ready
                               ? 'bg-emerald-500/18 text-emerald-600 dark:text-emerald-300'
                               : 'bg-slate-500/15 text-[var(--kora-text-muted)]'
@@ -2395,7 +2408,7 @@ export const App: React.FC = () => {
                           {item.ready ? '사용 가능' : '미설치'}
                         </span>
                       </div>
-                      <p className="text-[10.5px] text-[var(--kora-text-muted)] truncate">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                         {item.hint}
                       </p>
                     </div>
@@ -2424,35 +2437,35 @@ export const App: React.FC = () => {
                 {guideOpen && (
                   <div className="px-3.5 pb-3.5 pt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div className="rounded-xl bg-[var(--kora-surface-2)] border border-[var(--kora-border)] p-2.5 space-y-1">
-                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-bold">
+                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-bold">
                         1단계 · 모델 받기
                       </span>
-                      <p className="text-[11px] font-semibold text-[var(--kora-text)]">
+                      <p className="text-[12px] font-semibold text-[var(--kora-text)]">
                         원하는 음성 기능 설치
                       </p>
-                      <p className="text-[10.5px] text-[var(--kora-text-secondary)] leading-relaxed">
+                      <p className="text-[12px] text-[var(--kora-text-secondary)] leading-relaxed">
                         아래 모델 목록에서 <b>목소리 복제용</b>이나 <b>기본 한국어 목소리 10종용</b>을 <b>받기</b> 하면 최적 설정이 자동 적용됩니다.
                       </p>
                     </div>
                     <div className="rounded-xl bg-[var(--kora-surface-2)] border border-[var(--kora-border)] p-2.5 space-y-1">
-                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-bold">
+                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-bold">
                         2단계 · 목소리 선택
                       </span>
-                      <p className="text-[11px] font-semibold text-[var(--kora-text)]">
+                      <p className="text-[12px] font-semibold text-[var(--kora-text)]">
                         샘플 등록 또는 기본 목소리
                       </p>
-                      <p className="text-[10.5px] text-[var(--kora-text-secondary)] leading-relaxed">
+                      <p className="text-[12px] text-[var(--kora-text-secondary)] leading-relaxed">
                         10~30초 목소리 파일을 올려 캐릭터에 연결하거나, 녹음 없이 기본 한국어 목소리 10종 중 하나를 고르세요.
                       </p>
                     </div>
                     <div className="rounded-xl bg-[var(--kora-surface-2)] border border-[var(--kora-border)] p-2.5 space-y-1">
-                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-bold">
+                      <span className="inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-bold">
                         3단계 · 미리 듣기 & 대화
                       </span>
-                      <p className="text-[11px] font-semibold text-[var(--kora-text)]">
+                      <p className="text-[12px] font-semibold text-[var(--kora-text)]">
                         테스트 후 채팅에서 바로 사용
                       </p>
-                      <p className="text-[10.5px] text-[var(--kora-text-secondary)] leading-relaxed">
+                      <p className="text-[12px] text-[var(--kora-text-secondary)] leading-relaxed">
                         문장 읽어보기로 말투와 감정 표현을 확인하면 채팅 화면에서 캐릭터가 자동으로 그 목소리로 말해줍니다.
                       </p>
                     </div>
@@ -2521,7 +2534,7 @@ export const App: React.FC = () => {
                       캐릭터별 목소리 배정
                     </h2>
                   </div>
-                  <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums">
+                  <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums">
                     {characters.length}명
                   </span>
                 </div>
@@ -2556,7 +2569,7 @@ export const App: React.FC = () => {
                             {ch.name}
                           </p>
                           <p
-                            className={`text-[11px] truncate mt-0.5 ${
+                            className={`text-[12px] truncate mt-0.5 ${
                               assigned.kind === 'inherit'
                                 ? 'text-[var(--kora-text-muted)]'
                                 : 'text-[var(--kora-accent-text)] font-medium'
@@ -2580,7 +2593,7 @@ export const App: React.FC = () => {
                     <p className="text-xs font-semibold text-[var(--kora-text)]">
                       내 목소리 만들기 · 기기에서 바로 사용
                     </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)] mt-0.5">
+                    <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5">
                       음성 복제 모델(ZONOS3-Mini)을 한 번 내려받으면 바로 목소리를 합성할 수 있습니다.
                     </p>
                   </div>
@@ -2623,7 +2636,7 @@ export const App: React.FC = () => {
 
                 {androidZonosBusy && (
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] text-[var(--kora-text-muted)]">
+                    <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)]">
                       <span className="truncate">{androidZonosDl?.phase || '모델 내려받는 중...'}</span>
                       <span className="tabular-nums shrink-0">{Math.round(androidZonosDl?.percent ?? 0)}%</span>
                     </div>
@@ -2683,14 +2696,14 @@ export const App: React.FC = () => {
                 <div className="kora-surface rounded-2xl border-[var(--kora-accent)]/45 p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[var(--kora-text)] truncate">{stagedFileName}</span>
-                    <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                    <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
                       {staged.durationSec.toFixed(1)}초
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                      <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                         시작 · {trimStartSec.toFixed(1)}초
                       </span>
                       <input
@@ -2708,7 +2721,7 @@ export const App: React.FC = () => {
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                      <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                         끝 · {trimEndSec.toFixed(1)}초 (권장 3~15초)
                       </span>
                       <input
@@ -2807,15 +2820,15 @@ export const App: React.FC = () => {
                             <span className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
                               {entry.name}
                             </span>
-                            <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                            <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
                               {(entry.durationSec ?? 0).toFixed(1)}초
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[12px] font-medium text-[var(--kora-text-muted)] shrink-0">
                               {entry.source === 'pc' ? 'PC' : '기기'}
                             </span>
                           </div>
                           {isUsed && (
-                            <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10.5px] font-semibold shrink-0">
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
                               사용 중
                             </span>
                           )}
@@ -2941,7 +2954,7 @@ export const App: React.FC = () => {
               >
                 <div>
                   <p className="text-[13px] font-semibold text-[var(--kora-text)]">기본 한국어 목소리</p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                  <p className="text-[12px] text-[var(--kora-text-muted)]">
                     별도 파일 없이 바로 쓰는 기본 한국어 목소리 10종
                   </p>
                 </div>
@@ -2997,7 +3010,7 @@ export const App: React.FC = () => {
                         <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
                           이 폰 음성 모델 상태
                         </h2>
-                        <p className="text-[11px] text-[var(--kora-text-muted)]">
+                        <p className="text-[12px] text-[var(--kora-text-muted)]">
                           {androidZonosInstalled
                             ? '오프라인 음성 복제 모델(ZONOS3-Mini)이 준비되어 바로 사용할 수 있습니다.'
                             : '음성 복제 모델(ZONOS3-Mini)을 내려받으면 오프라인에서도 바로 목소리를 만듭니다.'}
@@ -3005,7 +3018,7 @@ export const App: React.FC = () => {
                       </div>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 ${
+                      className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${
                         androidZonosInstalled
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                           : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
@@ -3040,7 +3053,7 @@ export const App: React.FC = () => {
 
                   {androidZonosBusy && (
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-[var(--kora-text-muted)]">
+                      <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)]">
                         <span className="truncate">{androidZonosDl?.phase || '모델 내려받는 중...'}</span>
                         <span className="tabular-nums shrink-0">{Math.round(androidZonosDl?.percent ?? 0)}%</span>
                       </div>
@@ -3067,7 +3080,7 @@ export const App: React.FC = () => {
                       <p className="text-xs font-semibold text-[var(--kora-text)]">
                         음성 엔진 · 모델 관리
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                         설치됨 {(androidZonosInstalled ? 1 : 0) + androidModels.filter((m) => m.installed).length} /{' '}
                         {1 + androidModels.length}
                       </p>
@@ -3096,18 +3109,18 @@ export const App: React.FC = () => {
                                 <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
                                   ZONOS3-Mini
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-secondary)] shrink-0">
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[12px] font-medium text-[var(--kora-text-secondary)] shrink-0">
                                   {zonosGuide.roleTag}
                                 </span>
                                 {zonosGuide.recommendedBadge && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[10px] font-bold text-[var(--kora-accent-text)] shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[12px] font-bold text-[var(--kora-accent-text)] shrink-0">
                                     {zonosGuide.recommendedBadge}
                                   </span>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {androidZonosInstalled ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                                  <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
                                     준비됨
                                   </span>
                                 ) : (
@@ -3115,14 +3128,14 @@ export const App: React.FC = () => {
                                     type="button"
                                     disabled={androidZonosBusy}
                                     onClick={() => void handleInstallAndroidZonos()}
-                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold shrink-0 disabled:opacity-50"
                                   >
                                     {androidZonosBusy ? '받는 중...' : '받기'}
                                   </button>
                                 )}
                               </div>
                             </div>
-                            <p className="text-[11px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
+                            <p className="text-[12px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
                               {zonosGuide.summary}
                             </p>
                           </div>
@@ -3140,23 +3153,23 @@ export const App: React.FC = () => {
                                 <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
                                   {m.name}
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-secondary)] shrink-0">
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[12px] font-medium text-[var(--kora-text-secondary)] shrink-0">
                                   {guide.roleTag}
                                 </span>
                                 {guide.recommendedBadge && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[10px] font-bold text-[var(--kora-accent-text)] shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[12px] font-bold text-[var(--kora-accent-text)] shrink-0">
                                     {guide.recommendedBadge}
                                   </span>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {m.sizeHint && (
-                                  <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                                  <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                                     {m.sizeHint}
                                   </span>
                                 )}
                                 {m.installed ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                                  <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
                                     준비됨
                                   </span>
                                 ) : (
@@ -3164,14 +3177,14 @@ export const App: React.FC = () => {
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleInstallAndroidBasic(m.id, m.name)}
-                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[11px] font-semibold shrink-0 disabled:opacity-50"
+                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold shrink-0 disabled:opacity-50"
                                   >
                                     {busy ? '받는 중...' : '받기'}
                                   </button>
                                 )}
                               </div>
                             </div>
-                            <p className="text-[11px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
+                            <p className="text-[12px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
                               {guide.summary}
                             </p>
                           </div>
@@ -3197,7 +3210,7 @@ export const App: React.FC = () => {
                       <h2 className="text-[13.5px] font-bold text-[var(--kora-text)] truncate">
                         {isDesktopApp ? 'PC 실행 환경 및 모델 정보' : '연결된 PC 음성 환경'}
                       </h2>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                         {isDesktopApp
                           ? '추론 장치 상태와 설치된 음성 모델 경로·용량을 확인합니다'
                           : '연결된 PC의 성능으로 목소리를 빠르게 생성합니다'}
@@ -3205,7 +3218,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 ${
+                    className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${
                       pcConnected
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                         : 'bg-slate-500/15 text-[var(--kora-text-muted)]'
@@ -3222,10 +3235,10 @@ export const App: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="kora-glass-tile rounded-xl p-2.5 space-y-1">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                        <span className="text-[12px] font-semibold text-[var(--kora-text-muted)]">
                           PC 그래픽 장치
                         </span>
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                        <span className="px-1.5 py-0.5 rounded text-[12px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
                           {gpuBackendBadge}
                           {pcCudaVersion ? ` ${pcCudaVersion}` : ''}
                         </span>
@@ -3235,7 +3248,7 @@ export const App: React.FC = () => {
                       </p>
                       {vramTotalGb && (
                         <div className="space-y-1 pt-0.5">
-                          <div className="flex items-center justify-between text-[10.5px] text-[var(--kora-text-muted)] tabular-nums">
+                          <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                             <span>VRAM</span>
                             <span>
                               {vramUsedGb} / {vramTotalGb} GB ({vramPct}%)
@@ -3253,17 +3266,17 @@ export const App: React.FC = () => {
 
                     <div className="kora-glass-tile rounded-xl p-2.5 space-y-1">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                        <span className="text-[12px] font-semibold text-[var(--kora-text-muted)]">
                           음성 추론 장치 · CPU
                         </span>
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
+                        <span className="px-1.5 py-0.5 rounded text-[12px] font-bold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                           음성 {audioInferenceBackend}
                         </span>
                       </div>
                       <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
                         {pcCpuModel || 'PC 프로세서'}
                       </p>
-                      <p className="text-[10.5px] text-[var(--kora-text-muted)] tabular-nums">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                         {pcCpuCores > 0 ? `${pcCpuCores}스레드` : '시스템 기본'}
                         {pcAudioRaw?.zonosServerRunning ? ' · 음성 엔진 실행 중' : ' · 대기 상태'}
                       </p>
@@ -3277,12 +3290,12 @@ export const App: React.FC = () => {
                       className="kora-glass-tile rounded-xl px-3 py-2 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="text-[10.5px] font-semibold text-[var(--kora-text-muted)]">
+                        <p className="text-[12px] font-semibold text-[var(--kora-text-muted)]">
                           보이스 보관함 경로
                         </p>
                         <p
                           title={pcBankFolderPath}
-                          className="text-[11px] font-mono text-[var(--kora-text-secondary)] truncate mt-0.5"
+                          className="text-[12px] font-mono text-[var(--kora-text-secondary)] truncate mt-0.5"
                         >
                           {pcBankFolderPath}
                         </p>
@@ -3303,7 +3316,7 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleOpenPcVoicesFolder()}
-                          className="h-7 px-2 rounded-lg kora-btn-glass text-[11px] font-semibold inline-flex items-center gap-1"
+                          className="h-7 px-2 rounded-lg kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1"
                         >
                           <FolderOpen className="w-3 h-3" />
                           <span>열기</span>
@@ -3320,13 +3333,13 @@ export const App: React.FC = () => {
                           {pcInstallStatus.message || `${pcInstallStatus.artifactName || '음성 모델'} 설치 중...`}
                         </span>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] font-semibold tabular-nums text-[var(--kora-accent-text)]">
+                          <span className="text-[12px] font-semibold tabular-nums text-[var(--kora-accent-text)]">
                             {Math.round(pcInstallStatus.percent || 0)}%
                           </span>
                           <button
                             type="button"
                             onClick={() => void handleCancelPcInstall()}
-                            className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[10.5px] font-semibold"
+                            className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[12px] font-semibold"
                           >
                             취소
                           </button>
@@ -3343,33 +3356,47 @@ export const App: React.FC = () => {
                 </div>
 
                 {/* Collapsible PC Voice Engine & Model Management */}
-                {mergedPcModels.length > 0 && (
-                  <div data-testid="voice-studio-engine-models-accordion">
-                    <button
-                      type="button"
-                      data-testid="voice-studio-engine-models-toggle"
-                      aria-expanded={engineModelsOpen}
-                      onClick={() => setEngineModelsOpen((v) => !v)}
-                      className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[var(--kora-text)]">
-                          음성 엔진 · 모델 관리
-                        </p>
-                        <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
-                          설치됨 {mergedPcModels.filter((m) => m.installed).length} / {mergedPcModels.length}
-                        </p>
-                      </div>
-                      <ChevronRight
-                        className={`w-4 h-4 text-[var(--kora-text-muted)] transition-transform shrink-0 ${
-                          engineModelsOpen ? 'rotate-90' : ''
-                        }`}
-                      />
-                    </button>
+                <div data-testid="voice-studio-engine-models-accordion">
+                  <button
+                    type="button"
+                    data-testid="voice-studio-engine-models-toggle"
+                    aria-expanded={engineModelsOpen}
+                    onClick={() => setEngineModelsOpen((v) => !v)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--kora-text)]">
+                        음성 엔진 · 모델 관리
+                      </p>
+                      <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                        설치됨 {mergedPcModels.filter((m) => m.installed).length} / {mergedPcModels.length}
+                      </p>
+                    </div>
+                    <ChevronRight
+                      className={`w-4 h-4 text-[var(--kora-text-muted)] transition-transform shrink-0 ${
+                        engineModelsOpen ? 'rotate-90' : ''
+                      }`}
+                    />
+                  </button>
 
-                    {engineModelsOpen && (
-                      <div className="border-t border-[var(--kora-border)] divide-y divide-[var(--kora-border)]">
-                        {mergedPcModels.map((model) => {
+                  {engineModelsOpen && (
+                    <div className="border-t border-[var(--kora-border)] divide-y divide-[var(--kora-border)]">
+                      {mergedPcModels.length === 0 ? (
+                        <div className="px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <p className="text-[12px] text-[var(--kora-text-muted)]">
+                            표시할 음성 모델 목록이 아직 없습니다. 상태를 새로고침해 주세요.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => void refreshAll(false)}
+                            className="min-h-[38px] px-3 rounded-lg kora-btn-glass text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>목록 다시 불러오기</span>
+                          </button>
+                        </div>
+                      ) : (
+                        mergedPcModels.map((model) => {
                           const sizeLabel =
                             formatBytesHuman(model.sizeBytes) || model.sizeHint || '용량 확인 중';
                           const statusText =
@@ -3393,22 +3420,22 @@ export const App: React.FC = () => {
                                   <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
                                     {model.name}
                                   </span>
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-secondary)] shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[12px] font-medium text-[var(--kora-text-secondary)] shrink-0">
                                     {guide.roleTag}
                                   </span>
                                   {guide.recommendedBadge && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[10px] font-bold text-[var(--kora-accent-text)] shrink-0">
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--kora-accent-soft)] text-[12px] font-bold text-[var(--kora-accent-text)] shrink-0">
                                       {guide.recommendedBadge}
                                     </span>
                                   )}
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums">
+                                  <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums">
                                     {sizeLabel}
                                   </span>
                                   <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${
                                       model.status === 'running'
                                         ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
                                         : model.installed
@@ -3423,7 +3450,7 @@ export const App: React.FC = () => {
                                       type="button"
                                       disabled={Boolean(pcInstallStatus?.running) || installingThis}
                                       onClick={() => void handleInstallPcArtifact(model.id, model.name)}
-                                      className="h-7 px-2.5 rounded-lg kora-btn-primary text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                                      className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       {installingThis ? (
                                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -3436,7 +3463,7 @@ export const App: React.FC = () => {
                                 </div>
                               </div>
 
-                              <p className="text-[11px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
+                              <p className="text-[12px] text-[var(--kora-text-muted)] pl-5 leading-relaxed">
                                 {guide.summary}
                               </p>
 
@@ -3444,7 +3471,7 @@ export const App: React.FC = () => {
                                 <div className="flex items-center justify-between gap-2 pl-5">
                                   <p
                                     title={model.path}
-                                    className="text-[10.5px] font-mono text-[var(--kora-text-muted)] truncate"
+                                    className="text-[12px] font-mono text-[var(--kora-text-muted)] truncate"
                                   >
                                     {model.path}
                                   </p>
@@ -3452,7 +3479,7 @@ export const App: React.FC = () => {
                                     type="button"
                                     onClick={() => void handleCopyPath(model.id, model.path!)}
                                     aria-label={`${model.name} 경로 복사`}
-                                    className="text-[10px] text-[var(--kora-accent-text)] hover:underline shrink-0"
+                                    className="text-[12px] text-[var(--kora-accent-text)] hover:underline shrink-0"
                                   >
                                     {copiedPathId === model.id ? '복사됨' : '경로 복사'}
                                   </button>
@@ -3460,11 +3487,11 @@ export const App: React.FC = () => {
                               )}
                             </div>
                           );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
               </section>
             )}
           </div>
@@ -3492,11 +3519,11 @@ export const App: React.FC = () => {
                     data-testid="voice-studio-emotion-chips"
                     className="px-4 py-2.5 space-y-2 bg-black/[0.015] dark:bg-white/[0.015]"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="font-semibold text-[var(--kora-text-secondary)]">
                         감정 표현 테스트
                       </span>
-                      <span className="text-[10.5px] text-[var(--kora-text-muted)] truncate">
+                      <span className="text-[12px] text-[var(--kora-text-muted)] truncate">
                         {activeChip.hint}
                       </span>
                     </div>
@@ -3510,7 +3537,7 @@ export const App: React.FC = () => {
                             data-testid={`voice-emotion-chip-${chip.key}`}
                             aria-pressed={selected}
                             onClick={() => setTestEmotionKey(chip.key)}
-                            className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                            className={`h-7 px-2.5 rounded-lg text-[12px] font-semibold border transition-colors ${
                               selected
                                 ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                 : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -3529,11 +3556,11 @@ export const App: React.FC = () => {
               <div className="px-4 py-3 flex items-center justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[var(--kora-text-muted)]">
+                    <span className="text-[12px] font-semibold text-[var(--kora-text-muted)]">
                       {selectedCharacter ? `${selectedCharacter.name} · 사용 중` : '사용 중'}
                     </span>
                     {status?.ttsState?.engineLabel && (
-                      <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] truncate max-w-[160px]">
+                      <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--kora-surface-2)] text-[12px] font-medium text-[var(--kora-text-muted)] truncate max-w-[160px]">
                         {status.ttsState.engineLabel}
                       </span>
                     )}
@@ -3575,7 +3602,7 @@ export const App: React.FC = () => {
                 data-testid="voice-studio-waveform"
                 className="px-4 py-3 bg-black/[0.02] dark:bg-white/[0.02] space-y-2"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--kora-text-secondary)]">
                     <Activity
                       className={`w-3.5 h-3.5 ${
@@ -3591,14 +3618,14 @@ export const App: React.FC = () => {
                     </span>
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--kora-text-muted)] tabular-nums">
+                    <span className="font-mono text-[12px] font-semibold text-[var(--kora-text-muted)] tabular-nums">
                       {formatElapsedTime(playbackElapsedSec)}
                     </span>
                     {(playingOriginalId || elPlayingVoiceId || stagedPlaying) && (
                       <button
                         type="button"
                         onClick={stopOriginalAudio}
-                        className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[10.5px] font-semibold inline-flex items-center gap-1"
+                        className="h-6 px-2 rounded-md bg-rose-500/15 text-rose-500 text-[12px] font-semibold inline-flex items-center gap-1"
                       >
                         <Square className="w-2.5 h-2.5 fill-current" />
                         <span>정지</span>
@@ -3650,7 +3677,7 @@ export const App: React.FC = () => {
                   } px-4 py-3 space-y-2.5 border-t border-[var(--kora-border)] lg:border-t-0`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[11px] font-semibold text-[var(--kora-text-muted)]">
+                    <span className="text-[12px] font-semibold text-[var(--kora-text-muted)]">
                       프리셋 테스트 문장
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -3662,7 +3689,7 @@ export const App: React.FC = () => {
                             setSampleText(p.text);
                             persistPreviewSample(p.text);
                           }}
-                          className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border ${
+                          className={`h-7 px-2.5 rounded-lg text-[12px] font-medium border ${
                             sampleText.trim() === p.text
                               ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                               : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -3703,7 +3730,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleResetTuning()}
-                  className="h-7 px-2 rounded-lg kora-btn-glass text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
+                  className="h-7 px-2 rounded-lg kora-btn-glass text-[12px] font-medium inline-flex items-center gap-1 shrink-0"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>기본값</span>
@@ -3842,7 +3869,7 @@ export const App: React.FC = () => {
                     <p className="text-xs font-semibold text-[var(--kora-text)]">
                       대화 답변 자동 낭독
                     </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    <p className="text-[12px] text-[var(--kora-text-muted)]">
                       캐릭터가 대답하면 선택한 목소리로 바로 읽어줍니다
                     </p>
                   </div>
@@ -3945,7 +3972,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="h-7 px-2 rounded-md bg-white/15 text-white text-[11px] font-semibold shrink-0"
+              className="h-7 px-2 rounded-md bg-white/15 text-white text-[12px] font-semibold shrink-0"
             >
               닫기
             </button>
