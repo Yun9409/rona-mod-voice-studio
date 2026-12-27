@@ -910,7 +910,7 @@ export const App: React.FC = () => {
     try {
       const res = await window.rona.voice.installModel({ target: 'android', modelId: 'zonos3-mini' });
       if (!res.ok && res.error) showToast(res.error, true);
-      else showToast('무료 목소리 모델 설치를 완료했습니다.');
+      else showToast('온디바이스 목소리 모델 설치를 완료했습니다.');
       await refreshAll(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '모델 설치에 실패했습니다.', true);
@@ -937,7 +937,7 @@ export const App: React.FC = () => {
         showToast(res.error, true);
         setPcInstalling(false);
       } else {
-        showToast('PC 무료 목소리 모델 설치를 시작했습니다.');
+        showToast('PC 목소리 모델 설치를 시작했습니다.');
       }
       await refreshAll(true);
     } catch (err) {
@@ -1144,10 +1144,10 @@ export const App: React.FC = () => {
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-[var(--kora-text)]">
-                      기기에서 바로 사용 · 무료로 사용
+                      내 목소리 만들기 · 기기에서 바로 사용
                     </p>
                     <p className="text-[11px] text-[var(--kora-text-muted)] mt-0.5">
-                      무료 목소리 모델(약 1.1 GB)을 한 번 내려받으면 추가 비용 없이 바로 읽어줍니다.
+                      온디바이스 목소리 모델(약 1.1 GB)을 한 번 내려받으면 기기에서 바로 읽어줍니다.
                     </p>
                   </div>
                   {status?.isNativeAndroid ? (
@@ -1322,7 +1322,7 @@ export const App: React.FC = () => {
                 {allBankVoices.length === 0 ? (
                   <div className="p-6 text-center space-y-2">
                     <p className="text-xs text-[var(--kora-text-muted)]">
-                      저장된 목소리가 없습니다. 음성 파일을 올리거나 일레븐랩스 탭에서 무료로 저장해 보세요.
+                      저장된 목소리가 없습니다. 음성 파일을 올리거나 일레븐랩스 탭에서 샘플 저장을 사용해 보세요.
                     </p>
                     <button
                       type="button"
