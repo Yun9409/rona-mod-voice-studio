@@ -1527,6 +1527,7 @@ export interface RonaVoiceInstallStatus {
 export interface RonaVoiceStatusSnapshot {
   isNativeAndroid: boolean;
   isDesktopApp?: boolean;
+  showSensitiveContent?: boolean;
   pcConfigured: boolean;
   pcAllowed: boolean;
   externalCloudIsolated: boolean;
@@ -2548,6 +2549,8 @@ export interface RonaSdk {
       localVoiceBlobId?: string;
       voiceBankId?: string;
       sampleUrl?: string;
+      emotionKey?: string;
+      emotionIntensity?: number;
     }) => Promise<{ ok: boolean; engineLabel?: string; audioDataUrl?: string; error?: string }>;
     stopSpeak: () => Promise<{ ok: boolean }>;
     listCharacters: () => Promise<RonaVoiceCharacterItem[]>;

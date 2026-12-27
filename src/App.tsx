@@ -316,6 +316,47 @@ const DEFAULT_ROUTING: RonaVoiceRoutingConfig = {
   elevenLabsModelId: 'eleven_flash_v2_5',
 };
 
+interface VoiceEmotionTestChip {
+  key: string;
+  label: string;
+  hint: string;
+  sensitive?: boolean;
+}
+
+const VOICE_EMOTION_TEST_CHIPS: ReadonlyArray<VoiceEmotionTestChip> = [
+  { key: 'neutral', label: '기본', hint: '기본 속도 · 톤 그대로 재생' },
+  { key: 'happy', label: '기쁨', hint: '경쾌하고 밝은 호흡 (+6% 속도)' },
+  { key: 'sad', label: '슬픔', hint: '차분하고 여운 있는 호흡 (-8% 속도)' },
+  { key: 'angry', label: '화남', hint: '또렷하고 힘 있는 발화 (+6% 속도)' },
+  { key: 'contempt', label: '경멸', hint: '차갑고 절제된 톤 (-6% 속도)' },
+  { key: 'shy', label: '수줍음', hint: '조심스럽고 부드러운 호흡 (-6% 속도)' },
+  { key: 'surprised', label: '놀람', hint: '탄력 있고 빠른 반응 (+8% 속도)' },
+  { key: 'serious', label: '진지', hint: '낮고 또박또박한 톤 (-5% 속도)' },
+  { key: 'seductive', label: '유혹', hint: '나직하고 여유로운 호흡 (-8% 속도)', sensitive: true },
+  { key: 'intimate', label: '밀착', hint: '속삭이듯 잔잔한 호흡 (-9% 속도)', sensitive: true },
+];
+
+/**
+ * Piecewise linear speed slider mapping so 50% center (pos=100) === 1.00x exactly:
+ * - 0..100  -> 0.50x .. 1.00x
+ * - 100..200 -> 1.00x .. 2.00x
+ */
+function speedToSliderPos(speed: number): number {
+  const clamped = Math.max(0.5, Math.min(2.0, Number.isFinite(speed) ? speed : 1.0));
+  if (clamped <= 1.0) {
+    return Math.round(((clamped - 0.5) / 0.5) * 100);
+  }
+  return Math.round(100 + ((clamped - 1.0) / 1.0) * 100);
+}
+
+function sliderPosToSpeed(pos: number): number {
+  const clamped = Math.max(0, Math.min(200, Number.isFinite(pos) ? pos : 100));
+  if (clamped <= 100) {
+    return Number((0.5 + (clamped / 100) * 0.5).toFixed(2));
+  }
+  return Number((1.0 + ((clamped - 100) / 100) * 1.0).toFixed(2));
+}
+
 export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -330,6 +371,7 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [testTextOpen, setTestTextOpen] = useState(false);
+  const [testEmotionKey, setTestEmotionKey] = useState<string>('neutral');
   const [basicSpeakersOpen, setBasicSpeakersOpen] = useState(false);
   const [engineModelsOpen, setEngineModelsOpen] = useState(false);
   const [preferredTarget, setPreferredTarget] = useState<VoiceExecutionTarget>(loadInitialExecutionTarget);
@@ -1140,6 +1182,8 @@ export const App: React.FC = () => {
         characterId: selectedCharacter?.id,
         voiceProfile: selectedCharacter ? activeProfile : undefined,
         itemId: `voice-studio-preview-${selectedCharacter?.id || 'global'}`,
+        emotionKey: testEmotionKey,
+        emotionIntensity: testEmotionKey === 'neutral' ? 0.5 : 0.85,
       });
       if (!cancelSynthRequestedRef.current && !res.ok && res.error) {
         showToast(res.error, true);
@@ -2782,6 +2826,51 @@ export const App: React.FC = () => {
               aria-label="실시간 발음 테스트"
               className="kora-surface rounded-2xl divide-y divide-[var(--kora-border)] overflow-hidden"
             >
+              {/* Emotion Test Selection Chips */}
+              {(() => {
+                const visibleChips = VOICE_EMOTION_TEST_CHIPS.filter(
+                  (c) => !c.sensitive || Boolean(status?.showSensitiveContent)
+                );
+                const activeChip =
+                  visibleChips.find((c) => c.key === testEmotionKey) || visibleChips[0];
+                return (
+                  <div
+                    data-testid="voice-studio-emotion-chips"
+                    className="px-4 py-2.5 space-y-2 bg-black/[0.015] dark:bg-white/[0.015]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-[var(--kora-text-secondary)]">
+                        감정 표현 테스트
+                      </span>
+                      <span className="text-[10.5px] text-[var(--kora-text-muted)] truncate">
+                        {activeChip.hint}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {visibleChips.map((chip) => {
+                        const selected = chip.key === activeChip.key;
+                        return (
+                          <button
+                            key={chip.key}
+                            type="button"
+                            data-testid={`voice-emotion-chip-${chip.key}`}
+                            aria-pressed={selected}
+                            onClick={() => setTestEmotionKey(chip.key)}
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                              selected
+                                ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                                : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Active Voice & Play/Cancel Header */}
               <div className="px-4 py-3 flex items-center justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
@@ -2969,7 +3058,7 @@ export const App: React.FC = () => {
 
               <div className="p-4 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {/* Speed Slider */}
+                  {/* Speed Slider (Piecewise symmetric: exact 50% center === 1.00x) */}
                   <label className="space-y-1.5 block">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-[var(--kora-text)]">말하기 속도</span>
@@ -2980,12 +3069,13 @@ export const App: React.FC = () => {
                     <input
                       type="range"
                       aria-label="말하기 속도"
-                      min={0.5}
-                      max={2.0}
-                      step={0.05}
-                      value={effectiveSpeed}
+                      data-testid="voice-speed-slider"
+                      min={0}
+                      max={200}
+                      step={5}
+                      value={speedToSliderPos(effectiveSpeed)}
                       onChange={(e) => {
-                        const nextSpeed = Number(e.target.value);
+                        const nextSpeed = sliderPosToSpeed(Number(e.target.value));
                         if (selectedCharacter) {
                           void updateSelectedCharacterProfile({ speed: nextSpeed });
                         }
