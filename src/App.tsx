@@ -666,12 +666,16 @@ export const App: React.FC = () => {
 
   const syncTheme = useCallback(async () => {
     try {
-      const info = await window.rona?.info?.get?.();
+      const [info, activeChat] = await Promise.all([
+        window.rona?.info?.get?.().catch(() => null),
+        window.rona?.characters?.getActiveChat?.().catch(() => null),
+      ]);
       if (info?.theme) {
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
       }
       const lp = info?.launchPayload as { characterId?: string } | undefined;
-      if (lp?.characterId) setSelectedCharId(lp.characterId);
+      const activeId = lp?.characterId || activeChat?.characterId || '';
+      if (activeId) setSelectedCharId(activeId);
     } catch {
       /* standalone preview */
     }
@@ -1421,11 +1425,16 @@ export const App: React.FC = () => {
   const handleUseMyVoice = async (entry: RonaVoiceBankEntry) => {
     if (!window.rona?.voice) return;
     try {
+      const matchedLocal = localVoices.find(
+        (lv) => lv.id === entry.id || lv.pcVoiceId === entry.id
+      );
+      const resolvedLocalId = entry.source === 'local' ? entry.id : matchedLocal?.id;
+      const resolvedPcId = entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined;
       if (selectedCharacter) {
         await updateSelectedCharacterProfile({
           mode: 'cloned_voice',
-          voiceBankId: entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined,
-          localVoiceBlobId: entry.source === 'local' ? entry.id : undefined,
+          voiceBankId: resolvedPcId,
+          localVoiceBlobId: resolvedLocalId,
           elevenLabsVoiceId: entry.elevenLabsVoiceId || undefined,
           sampleLabel: entry.name,
           promptText: entry.promptText,
@@ -1451,6 +1460,24 @@ export const App: React.FC = () => {
     }
     stopOriginalAudio();
     try {
+      const matchedLocal = localVoices.find(
+        (lv) => lv.id === entry.id || lv.pcVoiceId === entry.id
+      );
+      if (window.rona?.voice) {
+        setPlayingOriginalId(entry.id);
+        const res = await window.rona.voice.previewSpeak({
+          localVoiceBlobId: entry.source === 'local' ? entry.id : matchedLocal?.id,
+          voiceBankId: entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined,
+        });
+        if (res.audioDataUrl) {
+          const audio = new Audio(res.audioDataUrl);
+          previewAudioRef.current = audio;
+          audio.onended = () => setPlayingOriginalId(null);
+          audio.onerror = () => setPlayingOriginalId(null);
+          await audio.play();
+          return;
+        }
+      }
       if (entry.audioUrl) {
         const audio = new Audio(entry.audioUrl);
         previewAudioRef.current = audio;
@@ -1460,22 +1487,8 @@ export const App: React.FC = () => {
         await audio.play();
         return;
       }
-      if (!window.rona?.voice) return;
-      setPlayingOriginalId(entry.id);
-      const res = await window.rona.voice.previewSpeak({
-        localVoiceBlobId: entry.source === 'local' ? entry.id : undefined,
-        voiceBankId: entry.source === 'pc' ? entry.id : undefined,
-      });
-      if (res.audioDataUrl) {
-        const audio = new Audio(res.audioDataUrl);
-        previewAudioRef.current = audio;
-        audio.onended = () => setPlayingOriginalId(null);
-        audio.onerror = () => setPlayingOriginalId(null);
-        await audio.play();
-      } else {
-        setPlayingOriginalId(null);
-        if (res.error) showToast(res.error, true);
-      }
+      setPlayingOriginalId(null);
+      showToast('원본 음성을 불러올 수 없습니다.', true);
     } catch (err) {
       setPlayingOriginalId(null);
       showToast(err instanceof Error ? err.message : '원본 음성을 재생하지 못했습니다.', true);
@@ -1607,7 +1620,9 @@ export const App: React.FC = () => {
     setOpenMenuKey(null);
     if (!window.rona?.voice) return;
     try {
-      const res = await window.rona.voice.deleteVoice({ voiceId: entry.id, target: entry.source });
+      const deleteTarget: 'pc' | 'local' | 'both' =
+        entry.source === 'pc' || entry.syncedToPc ? 'both' : entry.source;
+      const res = await window.rona.voice.deleteVoice({ voiceId: entry.id, target: deleteTarget });
       if (!res || !res.ok) {
         throw new Error(
           res?.error ||
@@ -1616,9 +1631,11 @@ export const App: React.FC = () => {
               : '삭제에 실패했습니다.')
         );
       }
+      setPcVoices((prev) => prev.filter((v) => v.id !== entry.id));
+      setLocalVoices((prev) => prev.filter((v) => v.id !== entry.id && v.pcVoiceId !== entry.id));
       if (selectedCharacter) {
         if (entry.source === 'pc' && activeProfile.voiceBankId === entry.id) {
-          await updateSelectedCharacterProfile({ voiceBankId: undefined });
+          await updateSelectedCharacterProfile({ voiceBankId: undefined, localVoiceBlobId: undefined });
         } else if (entry.source === 'local' && activeProfile.localVoiceBlobId === entry.id) {
           await updateSelectedCharacterProfile({ localVoiceBlobId: undefined });
         }

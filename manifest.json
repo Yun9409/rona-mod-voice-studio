@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "id": "rona-mod-voice-studio",
   "name": "보이스 스튜디오",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "tagline": "내 목소리 · 일레븐랩스 · 기본 한국어 목소리",
   "description": "이 폰과 연결된 PC 중 목소리 생성 위치를 선택하고, 내 목소리 보관함·발음 테스트·음성 세부 조정·일레븐랩스 연동을 한눈에 관리하는 보이스 스튜디오",
   "icon": "mic",
