@@ -32,6 +32,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 import type {
   RonaCharacterVoiceProfile,
   RonaElevenLabsAccountVoice,
@@ -579,6 +580,7 @@ export const App: React.FC = () => {
   const [engineModelsOpen, setEngineModelsOpen] = useState(false);
   const [preferredTarget, setPreferredTarget] = useState<VoiceExecutionTarget>(loadInitialExecutionTarget);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
 
   // Rename dialog state
@@ -820,12 +822,9 @@ export const App: React.FC = () => {
     };
   }, [syncTheme, refreshAll]);
 
-  // Close menus on outside click
+  // Clear anchor ref when menu closes
   useEffect(() => {
-    if (!openMenuKey) return;
-    const onDocClick = () => setOpenMenuKey(null);
-    window.addEventListener('click', onDocClick);
-    return () => window.removeEventListener('click', onDocClick);
+    if (!openMenuKey) setMenuAnchorEl(null);
   }, [openMenuKey]);
 
   const isAnyAudioActive = synthesizing || Boolean(playingOriginalId) || Boolean(elPlayingVoiceId) || stagedPlaying;
@@ -1609,7 +1608,14 @@ export const App: React.FC = () => {
     if (!window.rona?.voice) return;
     try {
       const res = await window.rona.voice.deleteVoice({ voiceId: entry.id, target: entry.source });
-      if (!res.ok) throw new Error(res.error || '삭제에 실패했습니다.');
+      if (!res || !res.ok) {
+        throw new Error(
+          res?.error ||
+            (entry.source === 'pc'
+              ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
+              : '삭제에 실패했습니다.')
+        );
+      }
       if (selectedCharacter) {
         if (entry.source === 'pc' && activeProfile.voiceBankId === entry.id) {
           await updateSelectedCharacterProfile({ voiceBankId: undefined });
@@ -2875,20 +2881,34 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               aria-label={`${entry.name} 더보기`}
+                              aria-expanded={menuOpen}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setOpenMenuKey(menuOpen ? null : key);
+                                if (menuOpen) {
+                                  setOpenMenuKey(null);
+                                  setMenuAnchorEl(null);
+                                } else {
+                                  setMenuAnchorEl(e.currentTarget);
+                                  setOpenMenuKey(key);
+                                }
                               }}
                               className="h-8 w-8 rounded-lg kora-btn-glass text-[var(--kora-text-secondary)] flex items-center justify-center"
                             >
                               <MoreHorizontal className="w-4 h-4" />
                             </button>
 
-                            {menuOpen && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-9 z-30 w-40 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-1 shadow-xl space-y-0.5"
-                              >
+                            <AnchoredPortalPopover
+                              open={menuOpen}
+                              anchorEl={menuAnchorEl}
+                              onClose={() => {
+                                setOpenMenuKey(null);
+                                setMenuAnchorEl(null);
+                              }}
+                              align="end"
+                              side="bottom"
+                              role="menu"
+                              className="w-40 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl p-1 shadow-xl space-y-0.5"
+                            >
                                 <button
                                   type="button"
                                   disabled={exportingId === entry.id}
@@ -2934,8 +2954,7 @@ export const App: React.FC = () => {
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>삭제</span>
                                 </button>
-                              </div>
-                            )}
+                            </AnchoredPortalPopover>
                           </div>
                         </div>
                       </div>
