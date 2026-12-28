@@ -323,7 +323,7 @@ function describeVoiceModelGuide(model: {
     return {
       roleTag: '목소리 복제용',
       recommendedBadge: '추천',
-      summary: '내 목소리 샘플(10~30초)을 올리면 캐릭터가 그 목소리로 한국어 대사를 자연스럽게 따라 말합니다.',
+      summary: '10~30초 내 목소리 샘플을 올리면 캐릭터가 그 목소리로 한국어 대사를 자연스럽게 따라 말합니다.',
     };
   }
   if (key.includes('supertonic')) {
@@ -377,7 +377,7 @@ function describeVoiceModelGuide(model: {
     return {
       roleTag: '복제 실행 엔진',
       recommendedBadge: '필수',
-      summary: '목소리 복제(ZONOS3-Mini) 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
+      summary: 'ZONOS3-Mini 목소리 복제 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
     };
   }
   if (key.includes('sherpa')) {
@@ -508,6 +508,7 @@ const DEFAULT_ROUTING: RonaVoiceRoutingConfig = {
   quoteFilter: 'none',
   previewSampleText: DEFAULT_PREVIEW_SAMPLE,
   autoPlayAssistantReplies: false,
+  minStreamCharsBeforeTts: 30,
   supertonicSpeakerId: 0,
   supertonicSteps: 6,
   externalCloneApiUrl: '',
@@ -587,6 +588,15 @@ export const App: React.FC = () => {
   const [renameTarget, setRenameTarget] = useState<RonaVoiceBankEntry | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
+
+  // 2-step delete confirmation state for voice models
+  const [deleteVoiceModelTarget, setDeleteVoiceModelTarget] = useState<{
+    target: 'pc' | 'android';
+    id: string;
+    name: string;
+    sizeLabel?: string;
+  } | null>(null);
+  const [deletingVoiceModel, setDeletingVoiceModel] = useState(false);
 
   const [status, setStatus] = useState<RonaVoiceStatusSnapshot | null>(null);
   const [catalog, setCatalog] = useState<RonaVoiceCatalogSnapshot | null>(null);
@@ -1402,14 +1412,12 @@ export const App: React.FC = () => {
           voiceBankId: res.pcVoiceId || undefined,
           localVoiceBlobId: res.localId || undefined,
           sampleLabel: res.entry?.name || displayName,
-          autoPlayReplies: true,
         });
       }
       const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: preferDevice ? 'ondevice_zonos3_clone' : 'pc_zonos3_clone',
-        autoPlayAssistantReplies: true,
       });
       setStaged(null);
       rawBufferRef.current = null;
@@ -1438,14 +1446,12 @@ export const App: React.FC = () => {
           elevenLabsVoiceId: entry.elevenLabsVoiceId || undefined,
           sampleLabel: entry.name,
           promptText: entry.promptText,
-          autoPlayReplies: true,
         });
       }
       const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: preferDevice ? 'ondevice_zonos3_clone' : 'pc_zonos3_clone',
-        autoPlayAssistantReplies: true,
       });
       showToast(`"${entry.name}" 목소리를 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -1686,7 +1692,6 @@ export const App: React.FC = () => {
           elevenLabsVoiceId: voice.voiceId,
           elevenLabsModelId: modelId,
           sampleLabel: voice.name,
-          autoPlayReplies: true,
         });
       }
       await updateRoutingPatch({
@@ -1696,7 +1701,6 @@ export const App: React.FC = () => {
         elevenLabsVoiceId: voice.voiceId,
         elevenLabsVoiceName: voice.name,
         elevenLabsModelId: modelId,
-        autoPlayAssistantReplies: true,
       });
       showToast(`"${voice.name}" 목소리를 바로 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -1740,14 +1744,12 @@ export const App: React.FC = () => {
           mode: 'preset_voice',
           supertonicSpeakerId: speakerId,
           sampleLabel: `기본 한국어 목소리 ${speakerId + 1}`,
-          autoPlayReplies: true,
         });
       }
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: provider,
         supertonicSpeakerId: speakerId,
-        autoPlayAssistantReplies: true,
       });
       showToast(`기본 한국어 목소리 ${speakerId + 1}로 변경했습니다.`);
     } catch (err) {
@@ -1843,6 +1845,36 @@ export const App: React.FC = () => {
       showToast(err instanceof Error ? err.message : '모델 설치에 실패했습니다.', true);
     } finally {
       setAndroidInstallingId(null);
+    }
+  };
+
+  const handleConfirmDeleteVoiceModel = async () => {
+    if (!deleteVoiceModelTarget || deletingVoiceModel) return;
+    if (!window.rona?.voice?.deleteModel) {
+      showToast('현재 앱 버전에서 음성 모델 삭제를 지원하지 않습니다.', true);
+      setDeleteVoiceModelTarget(null);
+      return;
+    }
+    setDeletingVoiceModel(true);
+    try {
+      const res = await window.rona.voice.deleteModel({
+        target: deleteVoiceModelTarget.target,
+        modelId: deleteVoiceModelTarget.id,
+      });
+      if (!res?.ok) {
+        throw new Error(res?.error || '음성 모델 삭제에 실패했습니다.');
+      }
+      const freedText =
+        typeof res.freedBytes === 'number' && res.freedBytes > 0
+          ? ` · ${formatBytesHuman(res.freedBytes)} 확보`
+          : '';
+      showToast(`${deleteVoiceModelTarget.name} 음성 모델을 삭제했습니다${freedText}`);
+      setDeleteVoiceModelTarget(null);
+      await refreshAll(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '음성 모델 삭제에 실패했습니다.', true);
+    } finally {
+      setDeletingVoiceModel(false);
     }
   };
 
@@ -1980,9 +2012,9 @@ export const App: React.FC = () => {
             </span>
             <span className="text-[12px] text-[var(--kora-text-muted)] whitespace-nowrap">
               {activeElCaps.mode === 'v4'
-                ? 'v4 규격 (안정성 · 유사도)'
+                ? 'v4 규격 · 안정성 · 유사도'
                 : activeElCaps.mode === 'v3'
-                  ? 'v3 규격 (3단계 안정성)'
+                  ? 'v3 규격 · 3단계 안정성'
                   : 'v2 규격'}
             </span>
           </div>
@@ -1992,9 +2024,9 @@ export const App: React.FC = () => {
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { val: 0, label: '창의적 (0%)' },
-                    { val: 0.5, label: '균형 (50%)' },
-                    { val: 1, label: '안정 (100%)' },
+                    { val: 0, label: '창의적 · 0%' },
+                    { val: 0.5, label: '균형 · 50%' },
+                    { val: 1, label: '안정 · 100%' },
                   ] as const
                 ).map((step) => {
                   const selected = Math.abs(effectiveElStability - step.val) < 0.25;
@@ -2745,7 +2777,7 @@ export const App: React.FC = () => {
                     </label>
                     <label className="space-y-1">
                       <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
-                        끝 · {trimEndSec.toFixed(1)}초 (권장 3~15초)
+                        끝 · {trimEndSec.toFixed(1)}초 · 권장 3~15초
                       </span>
                       <input
                         type="range"
@@ -3048,8 +3080,8 @@ export const App: React.FC = () => {
                         </h2>
                         <p className="text-[12px] text-[var(--kora-text-muted)]">
                           {androidZonosInstalled
-                            ? '오프라인 음성 복제 모델(ZONOS3-Mini)이 준비되어 바로 사용할 수 있습니다.'
-                            : '음성 복제 모델(ZONOS3-Mini)을 내려받으면 오프라인에서도 바로 목소리를 만듭니다.'}
+                            ? '오프라인 ZONOS3-Mini 음성 복제 모델이 준비되어 바로 사용할 수 있습니다.'
+                            : 'ZONOS3-Mini 음성 복제 모델을 내려받으면 오프라인에서도 바로 목소리를 만듭니다.'}
                         </p>
                       </div>
                     </div>
@@ -3156,17 +3188,34 @@ export const App: React.FC = () => {
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {androidZonosInstalled ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
-                                    준비됨
-                                  </span>
+                                  <>
+                                    <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300 whitespace-nowrap">
+                                      준비됨
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDeleteVoiceModelTarget({
+                                          target: 'android',
+                                          id: 'zonos3-mini',
+                                          name: 'ZONOS3-Mini',
+                                          sizeLabel: '약 540 MB',
+                                        })
+                                      }
+                                      className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>삭제</span>
+                                    </button>
+                                  </>
                                 ) : (
                                   <button
                                     type="button"
                                     disabled={androidZonosBusy}
                                     onClick={() => void handleInstallAndroidZonos()}
-                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold shrink-0 disabled:opacity-50"
+                                    className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50"
                                   >
-                                    {androidZonosBusy ? '받는 중...' : '받기'}
+                                    {androidZonosBusy ? '받는 중' : '받기'}
                                   </button>
                                 )}
                               </div>
@@ -3205,17 +3254,34 @@ export const App: React.FC = () => {
                                   </span>
                                 )}
                                 {m.installed ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300">
-                                    준비됨
-                                  </span>
+                                  <>
+                                    <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300 whitespace-nowrap">
+                                      준비됨
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDeleteVoiceModelTarget({
+                                          target: 'android',
+                                          id: m.id,
+                                          name: m.name,
+                                          sizeLabel: formatBytesHuman(m.sizeBytes) || m.sizeHint,
+                                        })
+                                      }
+                                      className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>삭제</span>
+                                    </button>
+                                  </>
                                 ) : (
                                   <button
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleInstallAndroidBasic(m.id, m.name)}
-                                    className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold shrink-0 disabled:opacity-50"
+                                    className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50"
                                   >
-                                    {busy ? '받는 중...' : '받기'}
+                                    {busy ? '받는 중' : '받기'}
                                   </button>
                                 )}
                               </div>
@@ -3287,7 +3353,7 @@ export const App: React.FC = () => {
                           <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                             <span>VRAM</span>
                             <span>
-                              {vramUsedGb} / {vramTotalGb} GB ({vramPct}%)
+                              {vramUsedGb} / {vramTotalGb} GB · {vramPct}%
                             </span>
                           </div>
                           <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
@@ -3481,21 +3547,37 @@ export const App: React.FC = () => {
                                   >
                                     {statusText}
                                   </span>
-                                  {!model.installed && status?.pcAllowed && (
+                                  {model.installed && status?.pcAllowed ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDeleteVoiceModelTarget({
+                                          target: 'pc',
+                                          id: model.id,
+                                          name: model.name,
+                                          sizeLabel,
+                                        })
+                                      }
+                                      className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>삭제</span>
+                                    </button>
+                                  ) : !model.installed && status?.pcAllowed ? (
                                     <button
                                       type="button"
                                       disabled={Boolean(pcInstallStatus?.running) || installingThis}
                                       onClick={() => void handleInstallPcArtifact(model.id, model.name)}
-                                      className="h-7 px-2.5 rounded-lg kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
+                                      className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       {installingThis ? (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                       ) : (
-                                        <Download className="w-3 h-3" />
+                                        <Download className="w-3.5 h-3.5" />
                                       )}
                                       <span>받기</span>
                                     </button>
-                                  )}
+                                  ) : null}
                                 </div>
                               </div>
 
@@ -3899,6 +3981,39 @@ export const App: React.FC = () => {
                   )}
                 </div>
 
+                {/* Min stream chars before TTS */}
+                <div className="pt-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="voice-studio-min-stream-chars"
+                      className="text-xs font-semibold text-[var(--kora-text)] block"
+                    >
+                      최소 생성 글자 수
+                    </label>
+                    <p className="text-[12px] text-[var(--kora-text-muted)]">
+                      답변이 이 글자 수 이상 모이면 첫 문장부터 자연스럽게 낭독을 시작합니다
+                    </p>
+                  </div>
+                  <input
+                    id="voice-studio-min-stream-chars"
+                    data-testid="voice-studio-min-stream-chars-input"
+                    type="number"
+                    min={0}
+                    max={400}
+                    step={5}
+                    value={routing.minStreamCharsBeforeTts ?? 30}
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10);
+                      void updateRoutingPatch({
+                        minStreamCharsBeforeTts: Number.isFinite(parsed)
+                          ? Math.max(0, Math.min(400, parsed))
+                          : 30,
+                      });
+                    }}
+                    className="kora-input w-24 min-h-[44px] px-3 py-2 rounded-xl text-right text-sm font-semibold tabular-nums text-[var(--kora-text)] shrink-0"
+                  />
+                </div>
+
                 {/* Auto-play replies toggle */}
                 <div className="pt-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -3941,6 +4056,61 @@ export const App: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* 2-Step Confirmation Modal for Voice Model Deletion */}
+      {deleteVoiceModelTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="음성 모델 영구 삭제 확인"
+          onClick={() => {
+            if (!deletingVoiceModel) setDeleteVoiceModelTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-danger)]/40 bg-[var(--kora-surface-modal)] p-4 sm:p-5 space-y-3.5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-bold text-[var(--kora-text)]">
+                  음성 모델을 영구 삭제할까요?
+                </h3>
+                <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                  {deleteVoiceModelTarget.name}
+                  {deleteVoiceModelTarget.sizeLabel ? ` · ${deleteVoiceModelTarget.sizeLabel}` : ''}
+                </p>
+                <p className="text-xs text-[var(--kora-text-muted)] leading-relaxed">
+                  실행 중인 음성 엔진을 안전하게 중지한 뒤 설치된 모델 파일을 완전히 삭제합니다. 필요할 때 언제든 다시 설치할 수 있습니다.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={deletingVoiceModel}
+                onClick={() => setDeleteVoiceModelTarget(null)}
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={deletingVoiceModel}
+                onClick={() => void handleConfirmDeleteVoiceModel()}
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                {deletingVoiceModel && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{deletingVoiceModel ? '삭제 중' : '영구 삭제'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Rename Voice Dialog */}
       {renameTarget && (

@@ -1481,6 +1481,7 @@ export interface RonaVoiceRoutingConfig {
   quoteFilter: RonaSpeechQuoteFilterChoice;
   previewSampleText: string;
   autoPlayAssistantReplies: boolean;
+  minStreamCharsBeforeTts?: number;
   supertonicSpeakerId: number;
   supertonicSteps: number;
   externalCloneApiUrl: string;
@@ -2501,6 +2502,18 @@ export interface RonaSdk {
       ids?: string[];
       modelId?: string;
     }) => Promise<{ ok: boolean; accepted?: boolean; status?: RonaVoiceInstallStatus; sherpaStatus?: RonaVoiceStatusSnapshot['sherpaStatus']; error?: string }>;
+    deleteModel?: (payload: {
+      target: 'pc' | 'android';
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      id?: string;
+      deleted?: boolean;
+      freedBytes?: number;
+      stoppedProcess?: boolean;
+      message?: string;
+      error?: string;
+    }>;
     cancelInstall: (payload?: { target?: 'pc' | 'android' }) => Promise<{ ok: boolean; status?: RonaVoiceInstallStatus | null }>;
     listVoiceBank: () => Promise<{
       pcReady: boolean;
