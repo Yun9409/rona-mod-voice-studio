@@ -5,11 +5,11 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Copy,
-  Cpu,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FolderOpen,
   HardDrive,
   Loader2,
@@ -83,33 +83,56 @@ const DEFAULT_VOICE_DESIGN_SAMPLE_TEXT = '안녕하세요, 오늘 하루도 편�
 const DEFAULT_CUSTOM_VOICE_PREVIEW_TEXT = '반가워요! 오늘 일정은 제가 차근차근 안내해 드릴게요.';
 
 const EXECUTION_TARGET_STORAGE_KEY = 'rona_voice_execution_target_v1';
+const THEME_STORAGE_KEY = 'rona_voice_studio_theme_v1';
+const PALETTE_STORAGE_KEY = 'rona_voice_studio_palette_v1';
 
-function loadInitialExecutionTarget(): VoiceExecutionTarget {
+function readStoredExecutionTarget(): VoiceExecutionTarget | null {
   try {
     const saved = window.localStorage.getItem(EXECUTION_TARGET_STORAGE_KEY);
     if (saved === 'pc' || saved === 'phone') return saved;
   } catch {
     /* ignore */
   }
-  return 'phone';
+  return null;
 }
+
+function loadInitialExecutionTarget(): VoiceExecutionTarget {
+  return readStoredExecutionTarget() ?? 'phone';
+}
+
+function base64ToBlobUrl(base64: string, mimeType = 'audio/wav'): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: mimeType || 'audio/wav' }));
+}
+
+type ExtendedImportVoicePayload = Parameters<typeof window.rona.voice.importVoice>[0] & {
+  alreadyConditioned?: boolean;
+};
+
+type ExtendedDesignVoicePayload = Parameters<NonNullable<typeof window.rona.voice.designVoice>>[0] & {
+  pitch?: number;
+  preferDevice?: boolean;
+};
+
+type ExtendedCustomVoicePayload = Parameters<
+  NonNullable<typeof window.rona.voice.synthesizeCustomVoice>
+>[0] & {
+  pitch?: number;
+  preferDevice?: boolean;
+};
+
+type ExtendedPreviewSpeakPayload = Parameters<typeof window.rona.voice.previewSpeak>[0] & {
+  pitch?: number;
+  preferDevice?: boolean;
+};
 
 interface ToastState {
   message: string;
   isError: boolean;
-}
-
-interface PcAudioDeviceInfo {
-  audioBackend?: string;
-  gpuBackend?: string;
-  gpuDeviceName?: string;
-  vramTotalMb?: number;
-  vramUsedMb?: number;
-  vramFreeMb?: number;
-  cudaVersion?: string;
-  cudaSource?: string;
-  cpuModel?: string;
-  cpuCores?: number;
 }
 
 interface PcAudioModelInfo {
@@ -130,20 +153,6 @@ const PREVIEW_SAMPLE_STORAGE_KEY = 'rona_voice_preview_sample_v1';
 
 const DEFAULT_PREVIEW_SAMPLE =
   '오늘은 2026년 12월 27일, 오전 2시 35분이에요. 비타민C 500mg을 하루 2번, 3.5% 할인된 1만 2천 원에 샀어요.';
-
-const PREVIEW_SAMPLE_PRESETS: ReadonlyArray<{ id: string; label: string; text: string }> = [
-  { id: 'numbers', label: '숫자·단위', text: DEFAULT_PREVIEW_SAMPLE },
-  {
-    id: 'dialogue',
-    label: '대사 확인',
-    text: '"선생님, 오늘 일정은 오후 3시 30분부터예요. 잠깐 쉬었다가 시작할까요?"',
-  },
-  {
-    id: 'greeting',
-    label: '일상 인사',
-    text: '안녕하세요. 오늘 하루도 무리하지 마시고 저랑 천천히 이야기 나눠요.',
-  },
-];
 
 const ELEVENLABS_STATIC_MODELS: ReadonlyArray<RonaElevenLabsModelInfo> = [
   {
@@ -307,32 +316,6 @@ function fromReadingScopeValue(scope: ReadingScopeValue): {
   }
 }
 
-function formatBackendBadge(raw?: string): string {
-  const val = (raw || '').trim().toLowerCase();
-  if (!val) return 'CPU';
-  if (val.includes('cuda')) return 'CUDA';
-  if (val.includes('vulkan')) return 'Vulkan';
-  if (val.includes('rocm')) return 'ROCm';
-  if (val.includes('metal')) return 'Metal';
-  if (val === 'auto') return 'AUTO';
-  return val.toUpperCase();
-}
-
-function formatCategoryLabel(cat?: string): string {
-  switch ((cat || '').toLowerCase()) {
-    case 'tts':
-      return '음성 합성';
-    case 'stt':
-      return '음성 인식';
-    case 'vad':
-      return '음성 감지';
-    case 'runtime':
-      return '실행 도구';
-    default:
-      return '음성 모델';
-  }
-}
-
 interface VoiceModelGuideMeta {
   roleTag: string;
   recommendedBadge?: string;
@@ -424,7 +407,7 @@ function describeVoiceModelGuide(model: {
     return {
       roleTag: '복제 실행 엔진',
       recommendedBadge: '필수',
-      summary: 'ZONOS3-Mini 목소리 복제 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
+      summary: 'Qwen3-TTS 목소리 복제 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
     };
   }
   if (key.includes('sherpa')) {
@@ -482,9 +465,6 @@ function buildOptimalVoiceRoutingPatchForModel(
     if (id.includes('zonos')) {
       return { ...base, ttsProvider: 'ondevice_zonos3_clone', supertonicSteps: 6 };
     }
-    if (id.includes('supertonic')) {
-      return { ...base, ttsProvider: 'ondevice_supertonic3_ko', supertonicSteps: 6 };
-    }
     if (id.includes('qwen3-asr') || id.includes('qwen3_asr')) {
       return { ...base, sttProvider: 'ondevice_sherpa_qwen3_asr' };
     }
@@ -501,8 +481,11 @@ function buildOptimalVoiceRoutingPatchForModel(
   }
 
   // PC environment optimal defaults
-  if (id.includes('qwen3-1.7b') || id.includes('qwen3-tts') || id.includes('zonos')) {
+  if (id.includes('qwen3-1.7b') || id.includes('qwen3-tts') || id.includes('tts-qwen3')) {
     return { ...base, ttsProvider: 'pc_qwen3_tts_clone', supertonicSteps: 8 };
+  }
+  if (id.includes('zonos')) {
+    return { ...base, ttsProvider: 'pc_zonos3_clone', supertonicSteps: 8 };
   }
   if (id.includes('supertonic')) {
     return { ...base, ttsProvider: 'pc_supertonic3_ko', supertonicSteps: 8 };
@@ -539,7 +522,8 @@ function describeCharacterVoice(
   if (p.mode === 'cloned_voice') {
     const matched = allBankVoices.find(
       (v) =>
-        (v.source === 'local' && v.id === p.localVoiceBlobId) ||
+        (v.source === 'local' &&
+          (v.id === p.localVoiceBlobId || (Boolean(v.pcVoiceId) && v.pcVoiceId === p.voiceBankId))) ||
         (v.source === 'pc' && v.id === p.voiceBankId)
     );
     return { label: matched?.name || p.sampleLabel || '내 목소리', kind: 'cloned' };
@@ -638,13 +622,25 @@ function sliderPosToSpeed(pos: number): number {
 export const App: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioPlaybackGenRef = useRef(0);
+  const designGenRef = useRef(0);
+  const customGenRef = useRef(0);
   const rawBufferRef = useRef<{ buffer: ArrayBuffer; fileName: string; mimeType: string } | null>(null);
   const sampleDebounceRef = useRef<number | null>(null);
   const sampleInitializedRef = useRef(false);
   const autoFetchedElKeyRef = useRef<string>('');
   const lastSyncedElKeyRef = useRef<string>('');
   const toastTimerRef = useRef<number | null>(null);
+  const copyPathTimerRef = useRef<number | null>(null);
+  const elSliderDebounceRef = useRef<number | null>(null);
+  const pendingElRoutingPatchRef = useRef<Partial<RonaVoiceRoutingConfig>>({});
+  const createdAudioUrlsRef = useRef<Set<string>>(new Set());
+  const designAudioUrlRef = useRef<string | null>(null);
+  const customAudioUrlRef = useRef<string | null>(null);
+  const latestCharactersRef = useRef<RonaVoiceCharacterItem[]>([]);
+  const charProfileSaveSeqRef = useRef<Map<string, number>>(new Map());
   const cancelSynthRequestedRef = useRef(false);
+  const anySynthActiveRef = useRef(false);
 
   const [mainTab, setMainTab] = useState<MainTab>('my_voices');
   const [createMode, setCreateMode] = useState<VoiceCreateMode>('design');
@@ -675,8 +671,10 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [testTextOpen, setTestTextOpen] = useState(false);
   const [testEmotionKey, setTestEmotionKey] = useState<string>('neutral');
-  const [engineModelsOpen, setEngineModelsOpen] = useState(false);
   const [preferredTarget, setPreferredTarget] = useState<VoiceExecutionTarget>(loadInitialExecutionTarget);
+  const preferredTargetRef = useRef<VoiceExecutionTarget>(preferredTarget);
+  preferredTargetRef.current = preferredTarget;
+  const isMobileAppRef = useRef(false);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
@@ -685,6 +683,10 @@ export const App: React.FC = () => {
   const [renameTarget, setRenameTarget] = useState<RonaVoiceBankEntry | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
+
+  // 2-step delete confirmation state for voice bank entries
+  const [deleteVoiceTarget, setDeleteVoiceTarget] = useState<RonaVoiceBankEntry | null>(null);
+  const [deletingVoice, setDeletingVoice] = useState(false);
 
   // 2-step delete confirmation state for voice models
   const [deleteVoiceModelTarget, setDeleteVoiceModelTarget] = useState<{
@@ -703,6 +705,7 @@ export const App: React.FC = () => {
   const [pcBankReady, setPcBankReady] = useState(false);
   const [pcBankFolderPath, setPcBankFolderPath] = useState<string>('');
   const [characters, setCharacters] = useState<RonaVoiceCharacterItem[]>([]);
+  latestCharactersRef.current = characters;
   const [selectedCharId, setSelectedCharId] = useState<string>('');
 
   // Staging state for upload & trim
@@ -717,6 +720,8 @@ export const App: React.FC = () => {
 
   // ElevenLabs state
   const [elApiKey, setElApiKey] = useState('');
+  const [elApiKeyVisible, setElApiKeyVisible] = useState(false);
+  const [elApiKeySaving, setElApiKeySaving] = useState(false);
   const [elVoices, setElVoices] = useState<RonaElevenLabsAccountVoice[]>([]);
   const [elModels, setElModels] = useState<RonaElevenLabsModelInfo[]>([...ELEVENLABS_STATIC_MODELS]);
   const [elVoicesLoading, setElVoicesLoading] = useState(false);
@@ -728,6 +733,7 @@ export const App: React.FC = () => {
   // Playback & model installation state
   const [sampleText, setSampleText] = useState<string>(loadInitialPreviewSample);
   const [synthesizing, setSynthesizing] = useState(false);
+  anySynthActiveRef.current = synthesizing || designBusy || customPreviewBusy;
   const [playingOriginalId, setPlayingOriginalId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -772,13 +778,31 @@ export const App: React.FC = () => {
     );
   }, []);
 
+  const revokeTrackedAudioUrl = useCallback((url: string | null) => {
+    if (!url) return;
+    createdAudioUrlsRef.current.delete(url);
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }, []);
+
+  const createTrackedAudioUrl = useCallback((base64: string, mimeType = 'audio/wav'): string => {
+    const url = base64ToBlobUrl(base64, mimeType);
+    createdAudioUrlsRef.current.add(url);
+    return url;
+  }, []);
+
   const stopOriginalAudio = useCallback(() => {
-    if (previewAudioRef.current) {
+    audioPlaybackGenRef.current += 1;
+    const prev = previewAudioRef.current;
+    previewAudioRef.current = null;
+    if (prev) {
       try {
-        previewAudioRef.current.pause();
-        previewAudioRef.current.src = '';
+        prev.onended = null;
+        prev.onerror = null;
+        prev.pause();
+        prev.src = '';
       } catch {}
-      previewAudioRef.current = null;
     }
     setPlayingOriginalId(null);
     setElPlayingVoiceId(null);
@@ -794,10 +818,17 @@ export const App: React.FC = () => {
         window.rona?.characters?.getActiveChat?.().catch(() => null),
       ]);
       if (info?.theme) {
-        document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        const isDark = info.theme === 'dark';
+        document.documentElement.classList.toggle('dark', isDark);
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+        } catch {}
       }
       if (info?.palette === 'arona' || info?.palette === 'plana') {
         document.documentElement.dataset.palette = info.palette;
+        try {
+          window.localStorage.setItem(PALETTE_STORAGE_KEY, info.palette);
+        } catch {}
       }
       const lp = info?.launchPayload as { characterId?: string } | undefined;
       const activeId = lp?.characterId || activeChat?.characterId || '';
@@ -890,19 +921,19 @@ export const App: React.FC = () => {
           elevenLabsModelId: normalizeElevenLabsModel(rt.elevenLabsModelId),
         };
         setRouting(normalizedRt);
-        if (
-          normalizedRt.ttsProvider === 'ondevice_qwen3_tts_clone' ||
-          normalizedRt.ttsProvider === 'ondevice_zonos3_clone' ||
-          normalizedRt.ttsProvider === 'ondevice_supertonic3_ko'
-        ) {
+        const storedTarget = readStoredExecutionTarget();
+        if (storedTarget) {
+          setPreferredTarget(storedTarget);
+        } else if (normalizedRt.ttsProvider.startsWith('ondevice_')) {
           setPreferredTarget('phone');
-        } else if (
-          normalizedRt.ttsProvider === 'pc_qwen3_tts_clone' ||
-          normalizedRt.ttsProvider === 'pc_zonos3_clone' ||
-          normalizedRt.ttsProvider === 'pc_supertonic3_ko' ||
-          normalizedRt.ttsProvider === 'pc_external_clone'
-        ) {
+          try {
+            window.localStorage.setItem(EXECUTION_TARGET_STORAGE_KEY, 'phone');
+          } catch {}
+        } else if (normalizedRt.ttsProvider.startsWith('pc_')) {
           setPreferredTarget('pc');
+          try {
+            window.localStorage.setItem(EXECUTION_TARGET_STORAGE_KEY, 'pc');
+          } catch {}
         }
         const syncedKey = (normalizedRt.elevenLabsApiKey || '').trim();
         if (syncedKey && lastSyncedElKeyRef.current !== syncedKey) {
@@ -935,6 +966,7 @@ export const App: React.FC = () => {
         }
       }
       if (Array.isArray(chars)) {
+        latestCharactersRef.current = chars;
         setCharacters(chars);
         setSelectedCharId((prev) => (prev && chars.some((c) => c.id === prev) ? prev : chars[0]?.id || ''));
       }
@@ -946,9 +978,16 @@ export const App: React.FC = () => {
   useEffect(() => {
     void syncTheme();
     const unsubTheme = window.rona?.ui?.onThemeChange?.((theme, palette) => {
-      document.documentElement.classList.toggle('dark', theme === 'dark');
+      const isDark = theme === 'dark';
+      document.documentElement.classList.toggle('dark', isDark);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+      } catch {}
       if (palette === 'arona' || palette === 'plana') {
         document.documentElement.dataset.palette = palette;
+        try {
+          window.localStorage.setItem(PALETTE_STORAGE_KEY, palette);
+        } catch {}
       }
     });
     void refreshAll();
@@ -970,7 +1009,6 @@ export const App: React.FC = () => {
     designPlaying ||
     customPlaying;
 
-  const [guideOpen, setGuideOpen] = useState(false);
   const pendingPcInstallRef = useRef<{ id: string; name: string } | null>(null);
   const lastAppliedPcFinishAtRef = useRef<number>(0);
 
@@ -1036,16 +1074,21 @@ export const App: React.FC = () => {
               '';
             const displayName = pending?.name || pcSt?.artifactName || '음성 모델';
             pendingPcInstallRef.current = null;
-            const optimalPatch = buildOptimalVoiceRoutingPatchForModel('pc', primaryModelId);
-            const updatedRt = await window.rona.voice.updateRouting(optimalPatch).catch(() => null);
-            if (updatedRt) {
-              setRouting((prev) => ({
-                ...prev,
-                ...updatedRt,
-                elevenLabsModelId: normalizeElevenLabsModel(updatedRt.elevenLabsModelId),
-              }));
+            const keepPhoneSelection = isMobileAppRef.current && preferredTargetRef.current === 'phone';
+            if (keepPhoneSelection) {
+              showToast(`${displayName} PC 모델 설치 완료 · PC 모드 전환 시 바로 사용할 수 있습니다`);
+            } else {
+              const optimalPatch = buildOptimalVoiceRoutingPatchForModel('pc', primaryModelId);
+              const updatedRt = await window.rona.voice.updateRouting(optimalPatch).catch(() => null);
+              if (updatedRt) {
+                setRouting((prev) => ({
+                  ...prev,
+                  ...updatedRt,
+                  elevenLabsModelId: normalizeElevenLabsModel(updatedRt.elevenLabsModelId),
+                }));
+              }
+              showToast(`${displayName} 설치 완료 · 최적 설정이 자동 적용되었습니다`);
             }
-            showToast(`${displayName} 설치 완료 · 최적 설정이 자동 적용되었습니다`);
           } else if (pcSt?.error) {
             pendingPcInstallRef.current = null;
             showToast(pcSt.error, true);
@@ -1091,20 +1134,61 @@ export const App: React.FC = () => {
     };
   }, [pcDownloadRunning, androidDownloadRunning, showToast]);
 
+  // Dedicated cleanup for staged blobUrl so changing staged audio does not cancel timers
+  useEffect(() => {
+    const url = staged?.blobUrl;
+    if (!url) return;
+    return () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    };
+  }, [staged?.blobUrl]);
+
+  // Dedicated unmount cleanup for timers, audio URLs, buffers, and active synthesis
   useEffect(() => {
     return () => {
-      if (sampleDebounceRef.current !== null) window.clearTimeout(sampleDebounceRef.current);
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      if (staged?.blobUrl) {
+      if (sampleDebounceRef.current !== null) {
+        window.clearTimeout(sampleDebounceRef.current);
+        sampleDebounceRef.current = null;
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (copyPathTimerRef.current !== null) {
+        window.clearTimeout(copyPathTimerRef.current);
+        copyPathTimerRef.current = null;
+      }
+      if (elSliderDebounceRef.current !== null) {
+        window.clearTimeout(elSliderDebounceRef.current);
+        elSliderDebounceRef.current = null;
+      }
+      const pendingPatch = pendingElRoutingPatchRef.current;
+      pendingElRoutingPatchRef.current = {};
+      if (Object.keys(pendingPatch).length > 0 && window.rona?.voice) {
+        void window.rona.voice.updateRouting(pendingPatch).catch(() => undefined);
+      }
+      rawBufferRef.current = null;
+      designGenRef.current += 1;
+      customGenRef.current += 1;
+      cancelSynthRequestedRef.current = true;
+      stopOriginalAudio();
+      for (const url of createdAudioUrlsRef.current) {
         try {
-          URL.revokeObjectURL(staged.blobUrl);
+          URL.revokeObjectURL(url);
         } catch {}
       }
-      stopOriginalAudio();
+      createdAudioUrlsRef.current.clear();
+      designAudioUrlRef.current = null;
+      customAudioUrlRef.current = null;
+      if (anySynthActiveRef.current) {
+        void window.rona?.voice?.stopSpeak?.().catch(() => undefined);
+      }
     };
-  }, [staged?.blobUrl, stopOriginalAudio]);
+  }, [stopOriginalAudio]);
 
-  const updateRoutingPatch = async (patch: Partial<RonaVoiceRoutingConfig>) => {
+  const updateRoutingPatch = useCallback(async (patch: Partial<RonaVoiceRoutingConfig>) => {
     setRouting((prev) => ({ ...prev, ...patch }));
     if (!window.rona?.voice) return;
     try {
@@ -1119,7 +1203,26 @@ export const App: React.FC = () => {
     } catch (err) {
       showToast(err instanceof Error ? err.message : '음성 설정 저장에 실패했습니다.', true);
     }
-  };
+  }, [showToast]);
+
+  const scheduleDebouncedRoutingPatch = useCallback(
+    (patch: Partial<RonaVoiceRoutingConfig>, delayMs = 250) => {
+      setRouting((prev) => ({ ...prev, ...patch }));
+      pendingElRoutingPatchRef.current = { ...pendingElRoutingPatchRef.current, ...patch };
+      if (elSliderDebounceRef.current !== null) {
+        window.clearTimeout(elSliderDebounceRef.current);
+      }
+      elSliderDebounceRef.current = window.setTimeout(() => {
+        elSliderDebounceRef.current = null;
+        const toFlush = pendingElRoutingPatchRef.current;
+        pendingElRoutingPatchRef.current = {};
+        if (Object.keys(toFlush).length > 0) {
+          void updateRoutingPatch(toFlush);
+        }
+      }, delayMs);
+    },
+    [updateRoutingPatch]
+  );
 
   const persistPreviewSample = useCallback((rawText: string) => {
     if (sampleDebounceRef.current !== null) {
@@ -1150,18 +1253,43 @@ export const App: React.FC = () => {
 
   const updateSelectedCharacterProfile = async (patch: Partial<RonaCharacterVoiceProfile>) => {
     if (!selectedCharacter || !window.rona?.voice) return;
-    const nextProfile: RonaCharacterVoiceProfile = { ...activeProfile, ...patch };
-    setCharacters((prev) =>
-      prev.map((c) => (c.id === selectedCharacter.id ? { ...c, voiceProfile: nextProfile } : c))
+    const charId = selectedCharacter.id;
+    const latestChar =
+      latestCharactersRef.current.find((c) => c.id === charId) || selectedCharacter;
+    const prevProfile = latestChar.voiceProfile;
+    const nextProfile: RonaCharacterVoiceProfile = {
+      ...(prevProfile ?? { mode: 'inherit' }),
+      ...patch,
+    };
+    const seq = (charProfileSaveSeqRef.current.get(charId) ?? 0) + 1;
+    charProfileSaveSeqRef.current.set(charId, seq);
+
+    const optimisticList = latestCharactersRef.current.map((c) =>
+      c.id === charId ? { ...c, voiceProfile: nextProfile } : c
     );
+    latestCharactersRef.current = optimisticList;
+    setCharacters(optimisticList);
+
     try {
-      const res = await window.rona.voice.updateCharacterVoice(selectedCharacter.id, nextProfile);
-      if (res?.character) {
-        setCharacters((prev) =>
-          prev.map((c) => (c.id === selectedCharacter.id ? res.character! : c))
+      const res = await window.rona.voice.updateCharacterVoice(charId, nextProfile);
+      if (!res || res.ok === false) {
+        throw new Error('캐릭터 목소리 저장에 실패했습니다.');
+      }
+      if (charProfileSaveSeqRef.current.get(charId) === seq && res.character) {
+        const updatedList = latestCharactersRef.current.map((c) =>
+          c.id === charId ? res.character! : c
         );
+        latestCharactersRef.current = updatedList;
+        setCharacters(updatedList);
       }
     } catch (err) {
+      if (charProfileSaveSeqRef.current.get(charId) === seq) {
+        const rolledBackList = latestCharactersRef.current.map((c) =>
+          c.id === charId ? { ...c, voiceProfile: prevProfile } : c
+        );
+        latestCharactersRef.current = rolledBackList;
+        setCharacters(rolledBackList);
+      }
       showToast(err instanceof Error ? err.message : '캐릭터 목소리 저장에 실패했습니다.', true);
     }
   };
@@ -1169,7 +1297,6 @@ export const App: React.FC = () => {
   const pcArtifacts = catalog?.pcArtifacts || [];
   const androidModels = catalog?.androidModels || status?.sherpaStatus?.models || [];
   const pcAudioRaw = (status?.pcAudioStatus || null) as Record<string, unknown> | null;
-  const pcAudioDevice = (pcAudioRaw?.device || null) as PcAudioDeviceInfo | null;
   const pcAudioModels = Array.isArray(pcAudioRaw?.models)
     ? (pcAudioRaw.models as PcAudioModelInfo[])
     : [];
@@ -1300,7 +1427,16 @@ export const App: React.FC = () => {
       qwen3List.find((m) => m.id === 'qwen3-tts-1.7b-base') ||
       androidModels.find((m) => m.id === 'qwen3-tts-1.7b-base') ||
       null;
-    const activeBase = base06?.installed ? base06 : base17?.installed ? base17 : base06;
+    const base06Installed = Boolean(androidQwen3Status?.base06bInstalled || base06?.installed);
+    const base17Installed = Boolean(androidQwen3Status?.base17bInstalled || base17?.installed);
+    const activeBase = base06Installed
+      ? base06
+      : base17Installed
+        ? base17
+        : base06;
+    const resolvedBaseId =
+      activeBase?.id ||
+      (base17Installed && !base06Installed ? 'qwen3-tts-1.7b-base' : 'qwen3-tts-0.6b-base');
     const asrModel =
       androidModels.find(
         (m) =>
@@ -1308,28 +1444,61 @@ export const App: React.FC = () => {
           m.id === 'stt-qwen3-asr-0.6b' ||
           (m.id || '').toLowerCase().includes('qwen3-asr')
       ) || null;
-    return [
-      {
-        id: 'qwen3-tts-0.6b-base',
-        name: 'Qwen3-TTS 보이스 클로닝',
-        description: '기기 오프라인 목소리 복제',
-        roleTag: '기기 오프라인 목소리 복제',
-        sizeHint: activeBase?.sizeHint || '약 1.0 GB',
-        sizeBytes: activeBase?.sizeBytes || 0,
-        installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
-        kind: 'qwen3_tts' as const,
-      },
-      {
-        id: asrModel?.id || 'qwen3-asr-0.6b',
-        name: 'Qwen3-ASR 0.6B 한국어 음성 인식',
-        description: '내 말 받아쓰기',
-        roleTag: '내 말 받아쓰기',
-        sizeHint: asrModel?.sizeHint || '약 520 MB',
-        sizeBytes: asrModel?.sizeBytes || 0,
-        installed: Boolean(asrModel?.installed),
-        kind: 'sherpa_asr' as const,
-      },
-    ];
+    const basePrimaryItem =
+      resolvedBaseId === 'qwen3-tts-1.7b-base'
+        ? {
+            id: resolvedBaseId,
+            name: 'Qwen3-TTS 1.7B 보이스 클로닝',
+            description: describeVoiceModelRole({ id: resolvedBaseId, name: 'Qwen3-TTS 1.7B 보이스 클로닝' }),
+            roleTag: '기기 오프라인 목소리 복제',
+            sizeHint: activeBase?.sizeHint || '약 2.7 GB',
+            sizeBytes: activeBase?.sizeBytes || 0,
+            installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
+            kind: 'qwen3_tts' as const,
+          }
+        : {
+            id: resolvedBaseId,
+            name: 'Qwen3-TTS 보이스 클로닝',
+            description: describeVoiceModelRole({ id: resolvedBaseId, name: 'Qwen3-TTS 보이스 클로닝' }),
+            roleTag: '기기 오프라인 목소리 복제',
+            sizeHint: activeBase?.sizeHint || '약 2.0 GB',
+            sizeBytes: activeBase?.sizeBytes || 0,
+            installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
+            kind: 'qwen3_tts' as const,
+          };
+    const items: Array<{
+      id: string;
+      name: string;
+      description: string;
+      roleTag: string;
+      sizeHint: string;
+      sizeBytes: number;
+      installed: boolean;
+      kind: 'qwen3_tts' | 'sherpa_asr';
+    }> = [basePrimaryItem];
+    if (base06Installed && base17Installed) {
+      items.push({
+        id: 'qwen3-tts-1.7b-base',
+        name: 'Qwen3-TTS 1.7B 보이스 클로닝',
+        description: '기기 고품질 목소리 복제',
+        roleTag: '기기 고품질 목소리 복제',
+        sizeHint: base17?.sizeHint || '약 2.7 GB',
+        sizeBytes: base17?.sizeBytes || 0,
+        installed: true,
+        kind: 'qwen3_tts',
+      });
+    }
+    items.push({
+      id: asrModel?.id || 'qwen3-asr-0.6b',
+      name: 'Qwen3-ASR 0.6B 한국어 음성 인식',
+      description: '내 말 받아쓰기',
+      roleTag: '내 말 받아쓰기',
+      sizeHint: asrModel?.sizeHint || '약 520 MB',
+      sizeBytes: asrModel?.sizeBytes || 0,
+      installed: Boolean(asrModel?.installed),
+      kind: 'sherpa_asr',
+    });
+    return items;
   }, [androidQwen3Status, androidModels, androidQwen3BaseInstalled]);
 
   const visibleMobileInstalledCount = mobileCoreModels.filter((m) => m.installed).length;
@@ -1346,14 +1515,9 @@ export const App: React.FC = () => {
       : null;
   const pcInstallStatus = status?.pcInstallStatus || catalog?.pcInstallStatus || null;
   const isDesktopApp = Boolean(status?.isDesktopApp);
-
-  useEffect(() => {
-    if (isDesktopApp) {
-      setEngineModelsOpen(true);
-    }
-  }, [isDesktopApp]);
   const isNativeAndroid = Boolean(status?.isNativeAndroid);
   const isMobileApp = Boolean(isNativeAndroid && !isDesktopApp);
+  isMobileAppRef.current = isMobileApp;
   const pcConnected = Boolean(
     status?.pcAllowed && (Boolean(status?.pcServerStatus) || Boolean(pcAudioRaw) || isDesktopApp)
   );
@@ -1367,9 +1531,6 @@ export const App: React.FC = () => {
       : pcConnected
         ? 'pc'
         : 'phone';
-  const showPcEnvCard = Boolean(
-    isDesktopApp || (!isMobileApp && pcConnected) || (isMobileApp && effectiveExecutionTarget === 'pc' && pcConnected)
-  );
   const showMobileDeviceEnvCard = Boolean(isMobileApp && effectiveExecutionTarget === 'phone');
 
   const handleSelectExecutionTarget = async (target: VoiceExecutionTarget) => {
@@ -1383,19 +1544,29 @@ export const App: React.FC = () => {
     } catch {
       /* ignore */
     }
-    if (routing.ttsProvider !== 'elevenlabs_direct' && activeProfile.mode !== 'elevenlabs_direct') {
-      const usingBasicPreset =
-        activeProfile.mode === 'preset_voice' ||
-        routing.ttsProvider === 'ondevice_supertonic3_ko' ||
-        routing.ttsProvider === 'pc_supertonic3_ko';
-      const nextProvider: RonaVoiceTtsProvider =
+    const isElevenLabsActive =
+      routing.ttsProvider === 'elevenlabs_direct' || activeProfile.mode === 'elevenlabs_direct';
+    if (isElevenLabsActive) {
+      showToast(
         target === 'phone'
-          ? usingBasicPreset
-            ? 'ondevice_supertonic3_ko'
-            : 'ondevice_qwen3_tts_clone'
-          : 'pc_qwen3_tts_clone';
-      await updateRoutingPatch({ ttsProvider: nextProvider });
+          ? '현재 일레븐랩스 외부 보이스를 사용 중입니다. 기본 생성 위치만 이 폰으로 저장했습니다.'
+          : '현재 일레븐랩스 외부 보이스를 사용 중입니다. 기본 생성 위치만 연결된 PC로 저장했습니다.'
+      );
+      return;
     }
+    const usingBasicPreset =
+      activeProfile.mode === 'preset_voice' || routing.ttsProvider === 'pc_supertonic3_ko';
+    const nextProvider: RonaVoiceTtsProvider =
+      target === 'phone'
+        ? routing.ttsProvider === 'pc_zonos3_clone'
+          ? 'ondevice_zonos3_clone'
+          : 'ondevice_qwen3_tts_clone'
+        : usingBasicPreset
+          ? 'pc_supertonic3_ko'
+          : routing.ttsProvider === 'ondevice_zonos3_clone'
+            ? 'pc_zonos3_clone'
+            : 'pc_qwen3_tts_clone';
+    await updateRoutingPatch({ ttsProvider: nextProvider });
     showToast(
       target === 'phone'
         ? '이 폰에서 목소리를 생성하도록 변경했습니다.'
@@ -1403,52 +1574,40 @@ export const App: React.FC = () => {
     );
   };
 
-  // PC GPU / CUDA / CPU hardware summary
-  const pcGpuInfo = status?.pcServerStatus?.gpu || (pcAudioDevice?.gpuDeviceName
-    ? {
-        backend: pcAudioDevice.gpuBackend,
-        deviceName: pcAudioDevice.gpuDeviceName,
-        vramTotalMb: pcAudioDevice.vramTotalMb,
-        vramUsedMb: pcAudioDevice.vramUsedMb,
-        vramFreeMb: pcAudioDevice.vramFreeMb,
-      }
-    : undefined);
-  const pcCudaVersion = status?.pcServerStatus?.cuda?.version || pcAudioDevice?.cudaVersion || '';
-  const pcCpuModel = status?.pcServerStatus?.cpu?.model || pcAudioDevice?.cpuModel || '';
-  const pcCpuCores = status?.pcServerStatus?.cpu?.cores || pcAudioDevice?.cpuCores || 0;
-  const audioInferenceBackend = formatBackendBadge(
-    (typeof pcAudioRaw?.zonosBackend === 'string' ? pcAudioRaw.zonosBackend : '') ||
-      pcAudioDevice?.audioBackend ||
-      'cpu'
-  );
-  const gpuBackendBadge = formatBackendBadge(pcGpuInfo?.backend || pcAudioDevice?.gpuBackend || 'cpu');
-  const vramTotalGb =
-    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
-      ? (pcGpuInfo.vramTotalMb / 1024).toFixed(1)
-      : null;
-  const vramUsedGb =
-    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
-      ? ((pcGpuInfo.vramUsedMb ?? Math.max(0, pcGpuInfo.vramTotalMb - (pcGpuInfo.vramFreeMb ?? 0))) / 1024).toFixed(1)
-      : null;
-  const vramPct =
-    pcGpuInfo?.vramTotalMb && pcGpuInfo.vramTotalMb > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.round(
-              ((pcGpuInfo.vramUsedMb ?? Math.max(0, pcGpuInfo.vramTotalMb - (pcGpuInfo.vramFreeMb ?? 0))) /
-                pcGpuInfo.vramTotalMb) *
-                100
-            )
-          )
-        )
-      : 0;
-
-  const dedupedLocalVoices = localVoices.filter(
-    (lv) => !lv.pcVoiceId || !pcVoices.some((pv) => pv.id === lv.pcVoiceId)
-  );
-  const allBankVoices = [...pcVoices, ...dedupedLocalVoices];
+  const { allBankVoices, localByPcId, pcIdSet } = useMemo(() => {
+    const nextLocalByPcId = new Map<string, RonaVoiceBankEntry>();
+    for (const lv of localVoices) {
+      if (lv.pcVoiceId) nextLocalByPcId.set(lv.pcVoiceId, lv);
+    }
+    const nextPcIdSet = new Set<string>(pcVoices.map((pv) => pv.id));
+    if (effectiveExecutionTarget === 'phone') {
+      const pcById = new Map<string, RonaVoiceBankEntry>(pcVoices.map((pv) => [pv.id, pv]));
+      const mergedLocals = localVoices.map((lv) => {
+        const linkedPc = lv.pcVoiceId ? pcById.get(lv.pcVoiceId) : undefined;
+        if (!linkedPc) return lv;
+        return {
+          ...lv,
+          syncedToPc: true,
+          promptText: lv.promptText || linkedPc.promptText,
+          elevenLabsVoiceId: lv.elevenLabsVoiceId || linkedPc.elevenLabsVoiceId,
+        };
+      });
+      const pcOnlyVoices = pcVoices.filter((pv) => !nextLocalByPcId.has(pv.id));
+      return {
+        allBankVoices: [...mergedLocals, ...pcOnlyVoices],
+        localByPcId: nextLocalByPcId,
+        pcIdSet: nextPcIdSet,
+      };
+    }
+    const localOnlyVoices = localVoices.filter(
+      (lv) => !lv.pcVoiceId || !nextPcIdSet.has(lv.pcVoiceId)
+    );
+    return {
+      allBankVoices: [...pcVoices, ...localOnlyVoices],
+      localByPcId: nextLocalByPcId,
+      pcIdSet: nextPcIdSet,
+    };
+  }, [localVoices, pcVoices, effectiveExecutionTarget]);
 
   const activeVoiceSummary = useMemo(() => {
     const mode = activeProfile.mode;
@@ -1460,7 +1619,9 @@ export const App: React.FC = () => {
     if (mode === 'cloned_voice') {
       const matched = allBankVoices.find(
         (v) =>
-          (v.source === 'local' && v.id === activeProfile.localVoiceBlobId) ||
+          (v.source === 'local' &&
+            (v.id === activeProfile.localVoiceBlobId ||
+              (Boolean(v.pcVoiceId) && v.pcVoiceId === activeProfile.voiceBankId))) ||
           (v.source === 'pc' && v.id === activeProfile.voiceBankId)
       );
       return matched?.name || activeProfile.sampleLabel || '내 목소리';
@@ -1471,10 +1632,15 @@ export const App: React.FC = () => {
     }
     if (mode === 'preset_voice') {
       const spk = activeProfile.supertonicSpeakerId ?? routing.supertonicSpeakerId ?? 0;
-      return `기본 한국어 목소리 ${spk + 1}`;
+      return effectiveExecutionTarget === 'pc'
+        ? `기본 한국어 목소리 ${spk + 1}`
+        : activeProfile.sampleLabel || '기본 한국어 목소리';
     }
     if (routing.ttsProvider === 'elevenlabs_direct') {
       return routing.elevenLabsVoiceName || '일레븐랩스 목소리';
+    }
+    if (routing.ttsProvider === 'pc_supertonic3_ko') {
+      return `기본 한국어 목소리 ${(routing.supertonicSpeakerId ?? 0) + 1}`;
     }
     if (
       routing.ttsProvider === 'pc_qwen3_tts_clone' ||
@@ -1484,8 +1650,8 @@ export const App: React.FC = () => {
     ) {
       return activeProfile.sampleLabel || allBankVoices[0]?.name || '내 목소리';
     }
-    return `기본 한국어 목소리 ${(routing.supertonicSpeakerId ?? 0) + 1}`;
-  }, [activeProfile, allBankVoices, elVoices, routing]);
+    return activeProfile.sampleLabel || allBankVoices[0]?.name || '기본 한국어 목소리';
+  }, [activeProfile, allBankVoices, elVoices, routing, effectiveExecutionTarget]);
 
   // Tuning parameters
   const effectiveSpeed =
@@ -1509,7 +1675,6 @@ export const App: React.FC = () => {
     typeof activeProfile.autoPlayReplies === 'boolean'
       ? activeProfile.autoPlayReplies
       : routing.autoPlayAssistantReplies;
-  const effectiveSteps = Math.max(4, Math.min(12, Math.round(routing.supertonicSteps || 6)));
   const activeElModelId = normalizeElevenLabsModel(activeProfile.elevenLabsModelId || routing.elevenLabsModelId);
   const activeElCaps = getElModelCaps(activeElModelId);
   const isUsingElevenLabs =
@@ -1529,6 +1694,7 @@ export const App: React.FC = () => {
       ? Math.max(0, Math.min(1, routing.elevenLabsStyle))
       : 0;
   const effectiveElAudioTags = routing.elevenLabsAudioTagsEnabled !== false;
+  const elApiKeyDirty = elApiKey.trim() !== (routing.elevenLabsApiKey || '').trim();
 
   const handleCopyPath = async (id: string, text: string) => {
     if (!text) return;
@@ -1536,7 +1702,12 @@ export const App: React.FC = () => {
       await navigator.clipboard.writeText(text);
       setCopiedPathId(id);
       showToast('경로를 복사했습니다.');
-      window.setTimeout(() => {
+      if (copyPathTimerRef.current !== null) {
+        window.clearTimeout(copyPathTimerRef.current);
+        copyPathTimerRef.current = null;
+      }
+      copyPathTimerRef.current = window.setTimeout(() => {
+        copyPathTimerRef.current = null;
         setCopiedPathId((prev) => (prev === id ? null : prev));
       }, 1500);
     } catch {
@@ -1571,16 +1742,12 @@ export const App: React.FC = () => {
         fileName: file.name,
         mimeType: file.type || '',
       });
-      if (staged?.blobUrl) {
-        try {
-          URL.revokeObjectURL(staged.blobUrl);
-        } catch {}
-      }
       setStaged(conditioned);
       setStagedFileName(file.name);
       setStagedName(file.name.replace(/\.[^.]+$/, '') || '내 목소리');
+      const initDur = Number(conditioned.originalDurationSec.toFixed(1));
       setTrimStartSec(0);
-      setTrimEndSec(Math.min(15, Math.max(3, Number(conditioned.originalDurationSec.toFixed(1)))));
+      setTrimEndSec(Math.min(15, Math.max(0.8, initDur)));
       showToast(`목소리 준비 완료 · ${conditioned.durationSec.toFixed(1)}초`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '음성 파일을 불러오지 못했습니다.', true);
@@ -1594,19 +1761,19 @@ export const App: React.FC = () => {
     if (!raw) return;
     setConditioningBusy(true);
     try {
-      const safeStart = Math.max(0, trimStartSec);
-      const safeEnd = Math.max(safeStart + 0.9, trimEndSec);
+      const origDur = staged ? Math.max(0.8, staged.originalDurationSec) : Math.max(0.8, trimEndSec);
+      const minSpan = Math.min(1.0, origDur);
+      const safeStart = Math.max(0, Math.min(Math.max(0, origDur - minSpan), trimStartSec));
+      const safeEnd = Math.max(
+        Math.min(origDur, safeStart + minSpan),
+        Math.min(origDur, Math.min(safeStart + 15, trimEndSec))
+      );
       const next = await conditionAudioArrayBuffer(raw.buffer, {
         fileName: raw.fileName,
         mimeType: raw.mimeType,
         trimStartSec: safeStart,
         trimEndSec: safeEnd,
       });
-      if (staged?.blobUrl) {
-        try {
-          URL.revokeObjectURL(staged.blobUrl);
-        } catch {}
-      }
       setStaged(next);
       showToast(`구간 정리 완료 · ${next.durationSec.toFixed(1)}초`);
     } catch (err) {
@@ -1623,12 +1790,28 @@ export const App: React.FC = () => {
       return;
     }
     stopOriginalAudio();
+    const gen = audioPlaybackGenRef.current;
     const audio = new Audio(staged.blobUrl);
     previewAudioRef.current = audio;
-    audio.onended = () => setStagedPlaying(false);
-    audio.onerror = () => setStagedPlaying(false);
+    audio.onended = () => {
+      if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setStagedPlaying(false);
+      }
+    };
+    audio.onerror = () => {
+      if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setStagedPlaying(false);
+      }
+    };
     setStagedPlaying(true);
-    void audio.play().catch(() => setStagedPlaying(false));
+    void audio.play().catch(() => {
+      if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setStagedPlaying(false);
+      }
+    });
   };
 
   const handleRegisterStagedVoice = async () => {
@@ -1636,14 +1819,17 @@ export const App: React.FC = () => {
     setRegisterBusy(true);
     try {
       const displayName = stagedName.trim() || '내 목소리';
-      const res = await window.rona.voice.importVoice({
+      const usePc = effectiveExecutionTarget === 'pc';
+      const importPayload: ExtendedImportVoicePayload = {
         name: displayName,
         wavBase64: staged.wavBase64,
         durationSec: staged.durationSec,
         sampleRate: staged.sampleRate,
         sourceFileName: stagedFileName || 'voice.wav',
-        syncToPc: true,
-      });
+        syncToPc: usePc,
+        alreadyConditioned: true,
+      };
+      const res = await window.rona.voice.importVoice(importPayload);
       if (!res.ok) throw new Error(res.error || '목소리 저장에 실패했습니다.');
       if (selectedCharacter) {
         await updateSelectedCharacterProfile({
@@ -1655,10 +1841,9 @@ export const App: React.FC = () => {
           sampleLabel: res.entry?.name || displayName,
         });
       }
-      const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: preferDevice ? 'ondevice_qwen3_tts_clone' : 'pc_qwen3_tts_clone',
+        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       setStaged(null);
       rawBufferRef.current = null;
@@ -1677,8 +1862,50 @@ export const App: React.FC = () => {
       const matchedLocal = localVoices.find(
         (lv) => lv.id === entry.id || lv.pcVoiceId === entry.id
       );
-      const resolvedLocalId = entry.source === 'local' ? entry.id : matchedLocal?.id;
+      let resolvedLocalId = entry.source === 'local' ? entry.id : matchedLocal?.id;
       const resolvedPcId = entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined;
+      const usePc = effectiveExecutionTarget === 'pc';
+
+      if (!usePc && !resolvedLocalId && resolvedPcId) {
+        if (!pcConnected) {
+          showToast(
+            '이 목소리는 PC에만 저장되어 있습니다. PC에 연결한 뒤 다시 선택하거나 기기에 음성 파일을 추가해 주세요.',
+            true
+          );
+          return;
+        }
+        const fetched = await window.rona.voice
+          .previewSpeak({ voiceBankId: resolvedPcId })
+          .catch(() => null);
+        const dataUrl = fetched?.audioDataUrl || '';
+        const base64Idx = dataUrl.indexOf('base64,');
+        if (base64Idx < 0) {
+          showToast(
+            'PC에서 목소리 사본을 가져오지 못했습니다. PC 연결 상태를 확인한 뒤 다시 시도해 주세요.',
+            true
+          );
+          return;
+        }
+        const wavBase64 = dataUrl.slice(base64Idx + 7);
+        const isWav = dataUrl.slice(0, base64Idx).toLowerCase().includes('audio/wav');
+        const cachePayload: ExtendedImportVoicePayload = {
+          name: entry.name,
+          wavBase64,
+          durationSec: entry.durationSec,
+          sampleRate: entry.sampleRate || 24000,
+          promptText: entry.promptText,
+          sourceFileName: entry.sourceFileName || `${entry.name}.wav`,
+          syncToPc: false,
+          ...(isWav ? { alreadyConditioned: true } : {}),
+        };
+        const cached = await window.rona.voice.importVoice(cachePayload);
+        if (!cached?.ok || !cached.localId) {
+          throw new Error(cached?.error || '기기에 목소리 사본을 저장하지 못했습니다.');
+        }
+        resolvedLocalId = cached.localId;
+        await refreshAll(true);
+      }
+
       if (selectedCharacter) {
         await updateSelectedCharacterProfile({
           mode: 'cloned_voice',
@@ -1691,10 +1918,9 @@ export const App: React.FC = () => {
           promptText: entry.promptText,
         });
       }
-      const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: preferDevice ? 'ondevice_qwen3_tts_clone' : 'pc_qwen3_tts_clone',
+        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       showToast(`"${entry.name}" 목소리를 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -1708,6 +1934,7 @@ export const App: React.FC = () => {
       return;
     }
     stopOriginalAudio();
+    const gen = audioPlaybackGenRef.current;
     try {
       const matchedLocal = localVoices.find(
         (lv) => lv.id === entry.id || lv.pcVoiceId === entry.id
@@ -1718,29 +1945,56 @@ export const App: React.FC = () => {
           localVoiceBlobId: entry.source === 'local' ? entry.id : matchedLocal?.id,
           voiceBankId: entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined,
         });
+        if (audioPlaybackGenRef.current !== gen) return;
         if (res.audioDataUrl) {
           const audio = new Audio(res.audioDataUrl);
           previewAudioRef.current = audio;
-          audio.onended = () => setPlayingOriginalId(null);
-          audio.onerror = () => setPlayingOriginalId(null);
+          audio.onended = () => {
+            if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+              previewAudioRef.current = null;
+              setPlayingOriginalId(null);
+            }
+          };
+          audio.onerror = () => {
+            if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+              previewAudioRef.current = null;
+              setPlayingOriginalId(null);
+            }
+          };
           await audio.play();
           return;
         }
       }
+      if (audioPlaybackGenRef.current !== gen) return;
       if (entry.audioUrl) {
         const audio = new Audio(entry.audioUrl);
         previewAudioRef.current = audio;
         setPlayingOriginalId(entry.id);
-        audio.onended = () => setPlayingOriginalId(null);
-        audio.onerror = () => setPlayingOriginalId(null);
+        audio.onended = () => {
+          if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+            previewAudioRef.current = null;
+            setPlayingOriginalId(null);
+          }
+        };
+        audio.onerror = () => {
+          if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+            previewAudioRef.current = null;
+            setPlayingOriginalId(null);
+          }
+        };
         await audio.play();
         return;
       }
-      setPlayingOriginalId(null);
-      showToast('원본 음성을 불러올 수 없습니다.', true);
+      if (audioPlaybackGenRef.current === gen) {
+        setPlayingOriginalId(null);
+        showToast('원본 음성을 불러올 수 없습니다.', true);
+      }
     } catch (err) {
-      setPlayingOriginalId(null);
-      showToast(err instanceof Error ? err.message : '원본 음성을 재생하지 못했습니다.', true);
+      if (audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setPlayingOriginalId(null);
+        showToast(err instanceof Error ? err.message : '원본 음성을 재생하지 못했습니다.', true);
+      }
     }
   };
 
@@ -1762,23 +2016,34 @@ export const App: React.FC = () => {
       const usingBasicPreset = activeProfile.mode === 'preset_voice';
       const syncedProvider: RonaVoiceTtsProvider =
         effectiveExecutionTarget === 'phone'
-          ? usingBasicPreset
-            ? 'ondevice_supertonic3_ko'
-            : 'ondevice_qwen3_tts_clone'
-          : 'pc_qwen3_tts_clone';
+          ? 'ondevice_qwen3_tts_clone'
+          : usingBasicPreset
+            ? 'pc_supertonic3_ko'
+            : 'pc_qwen3_tts_clone';
       await updateRoutingPatch({ ttsProvider: syncedProvider });
     }
     cancelSynthRequestedRef.current = false;
     setSynthesizing(true);
     try {
-      const res = await window.rona.voice.previewSpeak({
+      const latestChar = selectedCharacter
+        ? latestCharactersRef.current.find((c) => c.id === selectedCharacter.id) || selectedCharacter
+        : null;
+      const latestProfile: RonaCharacterVoiceProfile = {
+        ...(latestChar?.voiceProfile ?? activeProfile),
+        speed: effectiveSpeed,
+        pitch: effectivePitch,
+      };
+      const speakPayload: ExtendedPreviewSpeakPayload = {
         text: sampleText.trim() || DEFAULT_PREVIEW_SAMPLE,
-        characterId: selectedCharacter?.id,
-        voiceProfile: selectedCharacter ? activeProfile : undefined,
-        itemId: `voice-studio-preview-${selectedCharacter?.id || 'global'}`,
+        characterId: latestChar?.id,
+        voiceProfile: latestChar ? latestProfile : undefined,
+        itemId: `voice-studio-preview-${latestChar?.id || 'global'}`,
         emotionKey: testEmotionKey,
         emotionIntensity: testEmotionKey === 'neutral' ? 0.5 : 0.85,
-      });
+        pitch: effectivePitch,
+        preferDevice: effectiveExecutionTarget === 'phone',
+      };
+      const res = await window.rona.voice.previewSpeak(speakPayload);
       if (!cancelSynthRequestedRef.current && !res.ok && res.error) {
         showToast(res.error, true);
       }
@@ -1863,12 +2128,15 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleDeleteVoice = async (entry: RonaVoiceBankEntry) => {
-    setOpenMenuKey(null);
-    if (!window.rona?.voice) return;
+  const handleConfirmDeleteVoice = async () => {
+    if (!deleteVoiceTarget || deletingVoice || !window.rona?.voice) return;
+    const entry = deleteVoiceTarget;
+    setDeletingVoice(true);
     try {
       const deleteTarget: 'pc' | 'local' | 'both' =
-        entry.source === 'pc' || entry.syncedToPc ? 'both' : entry.source;
+        entry.source === 'pc' || entry.syncedToPc || Boolean(entry.pcVoiceId)
+          ? 'both'
+          : entry.source;
       const res = await window.rona.voice.deleteVoice({ voiceId: entry.id, target: deleteTarget });
       if (!res || !res.ok) {
         throw new Error(
@@ -1878,19 +2146,91 @@ export const App: React.FC = () => {
               : '삭제에 실패했습니다.')
         );
       }
-      setPcVoices((prev) => prev.filter((v) => v.id !== entry.id));
-      setLocalVoices((prev) => prev.filter((v) => v.id !== entry.id && v.pcVoiceId !== entry.id));
-      if (selectedCharacter) {
-        if (entry.source === 'pc' && activeProfile.voiceBankId === entry.id) {
-          await updateSelectedCharacterProfile({ voiceBankId: undefined, localVoiceBlobId: undefined });
-        } else if (entry.source === 'local' && activeProfile.localVoiceBlobId === entry.id) {
-          await updateSelectedCharacterProfile({ localVoiceBlobId: undefined });
+      const matchedLocal = localVoices.find(
+        (lv) => lv.id === entry.id || lv.pcVoiceId === entry.id
+      );
+      const deletedLocalId = entry.source === 'local' ? entry.id : matchedLocal?.id;
+      const deletedPcId = entry.source === 'pc' ? entry.id : entry.pcVoiceId || undefined;
+      const clearBoth = deleteTarget === 'both';
+
+      setPcVoices((prev) =>
+        prev.filter((v) => v.id !== entry.id && (!deletedPcId || v.id !== deletedPcId))
+      );
+      setLocalVoices((prev) =>
+        prev.filter(
+          (v) =>
+            v.id !== entry.id &&
+            v.pcVoiceId !== entry.id &&
+            (!deletedLocalId || v.id !== deletedLocalId) &&
+            (!deletedPcId || v.pcVoiceId !== deletedPcId)
+        )
+      );
+
+      // Immediately synchronize ALL characters referencing the deleted voice
+      const updatedCharsToPersist: Array<{ id: string; profile: RonaCharacterVoiceProfile }> = [];
+      const nextCharacters = latestCharactersRef.current.map((ch) => {
+        const p = ch.voiceProfile;
+        if (!p) return ch;
+        const matchesPc = Boolean(
+          p.voiceBankId && (p.voiceBankId === entry.id || (deletedPcId && p.voiceBankId === deletedPcId))
+        );
+        const matchesLocal = Boolean(
+          p.localVoiceBlobId &&
+            (p.localVoiceBlobId === entry.id || (deletedLocalId && p.localVoiceBlobId === deletedLocalId))
+        );
+        if (!matchesPc && !matchesLocal) return ch;
+
+        const nextProfile: RonaCharacterVoiceProfile = { ...p };
+        if (clearBoth) {
+          nextProfile.voiceBankId = undefined;
+          nextProfile.localVoiceBlobId = undefined;
+        } else if (matchesLocal) {
+          nextProfile.localVoiceBlobId = undefined;
         }
+        if (
+          nextProfile.mode === 'cloned_voice' &&
+          !nextProfile.voiceBankId &&
+          !nextProfile.localVoiceBlobId
+        ) {
+          nextProfile.mode = 'inherit';
+          nextProfile.sampleLabel = undefined;
+          nextProfile.promptText = undefined;
+        }
+        updatedCharsToPersist.push({ id: ch.id, profile: nextProfile });
+        return { ...ch, voiceProfile: nextProfile };
+      });
+      if (updatedCharsToPersist.length > 0) {
+        latestCharactersRef.current = nextCharacters;
+        setCharacters(nextCharacters);
+        await Promise.all(
+          updatedCharsToPersist.map(({ id, profile }) =>
+            window.rona.voice.updateCharacterVoice(id, profile).catch(() => undefined)
+          )
+        );
       }
+
+      setDeleteVoiceTarget(null);
       await refreshAll(true);
       showToast(`"${entry.name}" 목소리를 삭제했습니다.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '삭제에 실패했습니다.', true);
+    } finally {
+      setDeletingVoice(false);
+    }
+  };
+
+  const handleSaveElevenLabsApiKey = async () => {
+    if (!window.rona?.voice) return;
+    const trimmed = elApiKey.trim();
+    setElApiKeySaving(true);
+    try {
+      await updateRoutingPatch({ elevenLabsApiKey: trimmed });
+      lastSyncedElKeyRef.current = trimmed;
+      showToast(
+        trimmed ? '일레븐랩스 API 키를 저장했습니다.' : '저장된 일레븐랩스 API 키를 비웠습니다.'
+      );
+    } finally {
+      setElApiKeySaving(false);
     }
   };
 
@@ -1961,15 +2301,29 @@ export const App: React.FC = () => {
       showToast('이 목소리는 기본 미리듣기 음원이 없습니다. 바로 쓰기 후 문장 읽어보기를 사용해 주세요.', true);
       return;
     }
+    const gen = audioPlaybackGenRef.current;
     try {
       const audio = new Audio(voice.previewUrl);
       previewAudioRef.current = audio;
       setElPlayingVoiceId(voice.voiceId);
-      audio.onended = () => setElPlayingVoiceId(null);
-      audio.onerror = () => setElPlayingVoiceId(null);
+      audio.onended = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+          previewAudioRef.current = null;
+          setElPlayingVoiceId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+          previewAudioRef.current = null;
+          setElPlayingVoiceId(null);
+        }
+      };
       await audio.play();
     } catch {
-      setElPlayingVoiceId(null);
+      if (audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setElPlayingVoiceId(null);
+      }
     }
   };
 
@@ -2056,9 +2410,7 @@ export const App: React.FC = () => {
         showToast(res.error, true);
       } else {
         const displayName =
-          modelName ||
-          androidModels.find((m) => m.id === modelId)?.name ||
-          (modelId.includes('supertonic') ? 'Supertonic-3 기본 한국어 목소리' : modelId);
+          modelName || androidModels.find((m) => m.id === modelId)?.name || modelId;
         const optimalPatch = buildOptimalVoiceRoutingPatchForModel('android', modelId);
         await updateRoutingPatch(optimalPatch);
         showToast(`${displayName} 설치 완료 · 최적 설정이 자동 적용되었습니다`);
@@ -2127,13 +2479,21 @@ export const App: React.FC = () => {
     });
   }, [elVoices, elFilterTab, elSearchQuery]);
 
-  const createUsesPc = Boolean(pcConnected);
+  const createUsesPc = effectiveExecutionTarget === 'pc';
   const voiceDesignReadyNow = createUsesPc
     ? pcVoiceDesignInstalled
     : androidQwen3VoiceDesignInstalled;
   const customVoiceReadyNow = createUsesPc
     ? pcCustomVoiceInstalled
     : androidQwen3CustomVoiceInstalled;
+
+  const handleCancelVoiceDesign = async () => {
+    designGenRef.current += 1;
+    setDesignBusy(false);
+    stopOriginalAudio();
+    await window.rona?.voice?.stopSpeak?.().catch(() => undefined);
+    showToast('보이스 디자인 생성을 취소했습니다.');
+  };
 
   const handleGenerateVoiceDesign = async () => {
     if (!window.rona?.voice?.designVoice) {
@@ -2159,17 +2519,24 @@ export const App: React.FC = () => {
       return;
     }
     stopOriginalAudio();
+    const gen = ++designGenRef.current;
     setDesignBusy(true);
     try {
-      const res = await window.rona.voice.designVoice({
+      const payload: ExtendedDesignVoicePayload = {
         description: desc,
         text,
         speed: designSpeed,
+        pitch: effectivePitch,
         language: 'ko',
-      });
+        preferDevice: effectiveExecutionTarget === 'phone',
+      };
+      const res = await window.rona.voice.designVoice(payload);
+      if (designGenRef.current !== gen) return;
       if (!res?.ok || !res.audioBase64) {
         throw new Error(res?.error || '목소리 샘플 생성에 실패했습니다.');
       }
+      revokeTrackedAudioUrl(designAudioUrlRef.current);
+      designAudioUrlRef.current = null;
       setDesignResult({
         audioBase64: res.audioBase64,
         mimeType: res.mimeType || 'audio/wav',
@@ -2181,9 +2548,13 @@ export const App: React.FC = () => {
       }
       showToast('목소리 샘플을 생성했습니다. 미리듣기 후 보관함에 저장해 보세요.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '목소리 샘플 생성에 실패했습니다.', true);
+      if (designGenRef.current === gen) {
+        showToast(err instanceof Error ? err.message : '목소리 샘플 생성에 실패했습니다.', true);
+      }
     } finally {
-      setDesignBusy(false);
+      if (designGenRef.current === gen) {
+        setDesignBusy(false);
+      }
     }
   };
 
@@ -2194,16 +2565,36 @@ export const App: React.FC = () => {
       return;
     }
     stopOriginalAudio();
+    const gen = audioPlaybackGenRef.current;
     try {
-      const audio = new Audio(`data:${designResult.mimeType || 'audio/wav'};base64,${designResult.audioBase64}`);
+      if (!designAudioUrlRef.current) {
+        designAudioUrlRef.current = createTrackedAudioUrl(
+          designResult.audioBase64,
+          designResult.mimeType || 'audio/wav'
+        );
+      }
+      const audio = new Audio(designAudioUrlRef.current);
       previewAudioRef.current = audio;
       setDesignPlaying(true);
-      audio.onended = () => setDesignPlaying(false);
-      audio.onerror = () => setDesignPlaying(false);
+      audio.onended = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+          previewAudioRef.current = null;
+          setDesignPlaying(false);
+        }
+      };
+      audio.onerror = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === gen) {
+          previewAudioRef.current = null;
+          setDesignPlaying(false);
+        }
+      };
       await audio.play();
     } catch {
-      setDesignPlaying(false);
-      showToast('생성된 샘플을 재생하지 못했습니다.', true);
+      if (audioPlaybackGenRef.current === gen) {
+        previewAudioRef.current = null;
+        setDesignPlaying(false);
+        showToast('생성된 샘플을 재생하지 못했습니다.', true);
+      }
     }
   };
 
@@ -2213,6 +2604,7 @@ export const App: React.FC = () => {
       return;
     }
     const saveName = designSaveName.trim() || (selectedCharacter ? `${selectedCharacter.name} 보이스` : '새 디자인 보이스');
+    const usePc = effectiveExecutionTarget === 'pc';
     setDesignSaving(true);
     try {
       const res = await window.rona.voice.importVoice({
@@ -2222,7 +2614,7 @@ export const App: React.FC = () => {
         sampleRate: 24000,
         promptText: designResult.promptText,
         sourceFileName: `${saveName.replace(/[^a-zA-Z0-9가-힣_-]+/g, '_')}.wav`,
-        syncToPc: pcConnected,
+        syncToPc: usePc,
       });
       if (!res?.ok) {
         throw new Error(res?.error || '보관함 저장에 실패했습니다.');
@@ -2240,7 +2632,7 @@ export const App: React.FC = () => {
       }
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: pcConnected ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       await refreshAll(true);
       showToast(`"${saveName}" 목소리를 보관함에 저장하고 바로 연결했습니다.`);
@@ -2249,6 +2641,14 @@ export const App: React.FC = () => {
     } finally {
       setDesignSaving(false);
     }
+  };
+
+  const handleCancelCustomVoicePreview = async () => {
+    customGenRef.current += 1;
+    setCustomPreviewBusy(false);
+    stopOriginalAudio();
+    await window.rona?.voice?.stopSpeak?.().catch(() => undefined);
+    showToast('커스텀 보이스 합성을 취소했습니다.');
   };
 
   const handlePreviewCustomVoice = async () => {
@@ -2274,28 +2674,55 @@ export const App: React.FC = () => {
       return;
     }
     stopOriginalAudio();
+    const synthGen = ++customGenRef.current;
+    const playGen = audioPlaybackGenRef.current;
     setCustomPreviewBusy(true);
     try {
-      const res = await window.rona.voice.synthesizeCustomVoice({
+      const payload: ExtendedCustomVoicePayload = {
         speaker: customSpeakerId,
         instruction: customInstruction.trim() || undefined,
         text,
+        speed: effectiveSpeed,
+        pitch: effectivePitch,
         language: 'ko',
-      });
+        preferDevice: effectiveExecutionTarget === 'phone',
+      };
+      const res = await window.rona.voice.synthesizeCustomVoice(payload);
+      if (customGenRef.current !== synthGen || audioPlaybackGenRef.current !== playGen) return;
       if (!res?.ok || !res.audioBase64) {
         throw new Error(res?.error || '커스텀 보이스 합성에 실패했습니다.');
       }
-      const audio = new Audio(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
+      revokeTrackedAudioUrl(customAudioUrlRef.current);
+      customAudioUrlRef.current = createTrackedAudioUrl(
+        res.audioBase64,
+        res.mimeType || 'audio/wav'
+      );
+      const audio = new Audio(customAudioUrlRef.current);
       previewAudioRef.current = audio;
       setCustomPlaying(true);
-      audio.onended = () => setCustomPlaying(false);
-      audio.onerror = () => setCustomPlaying(false);
+      audio.onended = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === playGen) {
+          previewAudioRef.current = null;
+          setCustomPlaying(false);
+        }
+      };
+      audio.onerror = () => {
+        if (previewAudioRef.current === audio && audioPlaybackGenRef.current === playGen) {
+          previewAudioRef.current = null;
+          setCustomPlaying(false);
+        }
+      };
       await audio.play();
     } catch (err) {
-      setCustomPlaying(false);
-      showToast(err instanceof Error ? err.message : '커스텀 보이스 미리듣기에 실패했습니다.', true);
+      if (customGenRef.current === synthGen && audioPlaybackGenRef.current === playGen) {
+        previewAudioRef.current = null;
+        setCustomPlaying(false);
+        showToast(err instanceof Error ? err.message : '커스텀 보이스 미리듣기에 실패했습니다.', true);
+      }
     } finally {
-      setCustomPreviewBusy(false);
+      if (customGenRef.current === synthGen) {
+        setCustomPreviewBusy(false);
+      }
     }
   };
 
@@ -2305,6 +2732,7 @@ export const App: React.FC = () => {
       showToast('먼저 적용할 캐릭터를 선택해 주세요.', true);
       return;
     }
+    const usePc = effectiveExecutionTarget === 'pc';
     setCustomApplying(true);
     try {
       const cleanInst = customInstruction.trim();
@@ -2316,7 +2744,7 @@ export const App: React.FC = () => {
       });
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: pcConnected ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       showToast(`${selectedCharacter.name} 캐릭터에 ${customSpeakerId} 커스텀 보이스를 적용했습니다.`);
     } catch (err) {
@@ -2325,12 +2753,6 @@ export const App: React.FC = () => {
       setCustomApplying(false);
     }
   };
-
-  const needsVoiceModelInstall = Boolean(
-    !showMobileDeviceEnvCard &&
-      ((isMobileApp && effectiveExecutionTarget === 'phone' && !androidQwen3BaseInstalled) ||
-        (effectiveExecutionTarget === 'pc' && pcConnected && !pcQwenBaseInstalled && qwenBaseArtifact))
-  );
 
   // ==================== REUSABLE SUB-SECTIONS ====================
 
@@ -2357,24 +2779,57 @@ export const App: React.FC = () => {
       </div>
 
       <div className="p-3.5 space-y-2.5">
-        <div className="flex gap-2">
-          <input
-            type="password"
-            value={elApiKey}
-            onChange={(e) => setElApiKey(e.target.value)}
-            placeholder="일레븐랩스 API 키 입력"
-            className="kora-input flex-1 min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px]"
-          />
-          <button
-            type="button"
-            disabled={elVoicesLoading}
-            onClick={() => void loadElevenLabsVoices({ forceRefresh: true })}
-            className="min-h-[44px] px-3.5 rounded-xl kora-btn-primary text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            {elVoicesLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            <span>불러오기</span>
-          </button>
+        <div className="flex flex-wrap sm:flex-nowrap gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <input
+              type={elApiKeyVisible ? 'text' : 'password'}
+              value={elApiKey}
+              onChange={(e) => setElApiKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter' && elApiKey.trim()) {
+                  void loadElevenLabsVoices({ forceRefresh: true });
+                }
+              }}
+              placeholder="일레븐랩스 API 키 입력"
+              className="kora-input w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl text-[13px]"
+            />
+            <button
+              type="button"
+              onClick={() => setElApiKeyVisible((v) => !v)}
+              aria-label={elApiKeyVisible ? 'API 키 숨기기' : 'API 키 보기'}
+              aria-pressed={elApiKeyVisible}
+              className="touch-target absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-xl text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]"
+            >
+              {elApiKeyVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button
+              type="button"
+              disabled={elApiKeySaving || !elApiKeyDirty}
+              onClick={() => void handleSaveElevenLabsApiKey()}
+              className="flex-1 sm:flex-none min-h-[44px] px-3.5 rounded-xl kora-btn-tonal text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              {elApiKeySaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              <span>키 저장</span>
+            </button>
+            <button
+              type="button"
+              disabled={elVoicesLoading}
+              onClick={() => void loadElevenLabsVoices({ forceRefresh: true })}
+              className="flex-1 sm:flex-none min-h-[44px] px-3.5 rounded-xl kora-btn-primary text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              {elVoicesLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              <span>불러오기</span>
+            </button>
+          </div>
         </div>
+        {elApiKeyDirty && elApiKey.trim().length > 0 && (
+          <p className="text-[12px] text-[var(--kora-accent-text)]">
+            입력한 API 키가 아직 저장되지 않았습니다. 키 저장 또는 불러오기를 눌러 반영해 주세요.
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -2482,7 +2937,7 @@ export const App: React.FC = () => {
                   step={0.05}
                   value={effectiveElStability}
                   onChange={(e) =>
-                    void updateRoutingPatch({ elevenLabsStability: Number(e.target.value) })
+                    scheduleDebouncedRoutingPatch({ elevenLabsStability: Number(e.target.value) })
                   }
                   className="w-full"
                 />
@@ -2506,7 +2961,7 @@ export const App: React.FC = () => {
                 step={0.05}
                 value={effectiveElSimilarity}
                 onChange={(e) =>
-                  void updateRoutingPatch({ elevenLabsSimilarityBoost: Number(e.target.value) })
+                  scheduleDebouncedRoutingPatch({ elevenLabsSimilarityBoost: Number(e.target.value) })
                 }
                 className="w-full"
               />
@@ -2529,7 +2984,7 @@ export const App: React.FC = () => {
                 step={0.05}
                 value={effectiveElStyle}
                 onChange={(e) =>
-                  void updateRoutingPatch({ elevenLabsStyle: Number(e.target.value) })
+                  scheduleDebouncedRoutingPatch({ elevenLabsStyle: Number(e.target.value) })
                 }
                 className="w-full"
               />
@@ -2553,13 +3008,15 @@ export const App: React.FC = () => {
                 onClick={() =>
                   void updateRoutingPatch({ elevenLabsAudioTagsEnabled: !effectiveElAudioTags })
                 }
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  effectiveElAudioTags ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-[var(--kora-border-strong)] transition-colors ${
+                  effectiveElAudioTags ? 'bg-[var(--kora-accent)]' : 'bg-[var(--kora-surface-3)]'
                 }`}
               >
                 <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                    effectiveElAudioTags ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                  className={`inline-block h-5 w-5 transform rounded-full shadow-sm transition-transform ${
+                    effectiveElAudioTags
+                      ? 'translate-x-[21px] bg-[var(--kora-accent-ink)]'
+                      : 'translate-x-[2px] bg-[var(--kora-surface-modal)] dark:bg-[var(--kora-text)]'
                   }`}
                 />
               </button>
@@ -2569,13 +3026,13 @@ export const App: React.FC = () => {
 
         {elVoices.length > 0 && (
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[var(--kora-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={elSearchQuery}
               onChange={(e) => setElSearchQuery(e.target.value)}
               placeholder="일레븐랩스 목소리 검색"
-              className="kora-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs"
+              className="kora-input w-full min-h-[44px] pl-9 pr-3 rounded-xl text-[13px]"
             />
           </div>
         )}
@@ -2587,80 +3044,87 @@ export const App: React.FC = () => {
         }`}
       >
         {filteredElVoices.length === 0 ? (
-          <div className="p-5 text-center text-xs text-[var(--kora-text-muted)]">
+          <div className="p-5 text-center text-[13px] text-[var(--kora-text-muted)]">
             {elVoicesLoading
               ? '목소리 목록을 불러오는 중...'
               : '위에서 API 키를 입력하고 불러오기를 눌러 주세요.'}
           </div>
         ) : (
-          filteredElVoices.slice(0, 60).map((voice) => {
-            const isUsed =
-              activeProfile.mode === 'elevenlabs_direct' &&
-              activeProfile.elevenLabsVoiceId === voice.voiceId;
-            const saving = elSavingVoiceId === voice.voiceId;
-            const playing = elPlayingVoiceId === voice.voiceId;
+          <>
+            {filteredElVoices.slice(0, 60).map((voice) => {
+              const isUsed =
+                activeProfile.mode === 'elevenlabs_direct' &&
+                activeProfile.elevenLabsVoiceId === voice.voiceId;
+              const saving = elSavingVoiceId === voice.voiceId;
+              const playing = elPlayingVoiceId === voice.voiceId;
 
-            return (
-              <div key={voice.voiceId} className="p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
-                        {voice.name}
-                      </span>
-                      {isUsed && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
-                          사용 중
+              return (
+                <div key={voice.voiceId} className="p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
+                          {voice.name}
                         </span>
-                      )}
+                        {isUsed && (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0 whitespace-nowrap">
+                            사용 중
+                          </span>
+                        )}
+                      </div>
                     </div>
+                    {voice.previewUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePreviewElevenLabs(voice)}
+                        aria-label={`${voice.name} 미리듣기`}
+                        className="min-w-[42px] min-h-[42px] rounded-xl kora-btn-glass flex items-center justify-center text-[var(--kora-text-secondary)] shrink-0"
+                      >
+                        {playing ? (
+                          <Square className="w-3.5 h-3.5 fill-current text-[var(--kora-danger)]" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
-                  {voice.previewUrl && (
+
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void handlePreviewElevenLabs(voice)}
-                      aria-label={`${voice.name} 미리듣기`}
-                      className="h-8 w-8 rounded-lg kora-btn-glass flex items-center justify-center text-[var(--kora-text-secondary)] shrink-0"
+                      disabled={saving}
+                      onClick={() => void handleSaveElevenLabsToMyVoices(voice)}
+                      className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                     >
-                      {playing ? (
-                        <Square className="w-3 h-3 fill-current text-rose-500" />
+                      {saving ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : (
-                        <Play className="w-3 h-3" />
+                        <Download className="w-3.5 h-3.5 shrink-0" />
                       )}
+                      <span className="truncate">{saving ? '저장 중...' : '샘플 저장'}</span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => void handleUseElevenLabsNow(voice)}
+                      className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                        isUsed
+                          ? 'border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                          : 'kora-btn-primary'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{isUsed ? '사용 중' : '바로 쓰기'}</span>
+                    </button>
+                  </div>
                 </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleSaveElevenLabsToMyVoices(voice)}
-                    className="h-8 px-2.5 rounded-lg kora-btn-glass text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
-                  >
-                    {saving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Download className="w-3.5 h-3.5" />
-                    )}
-                    <span className="truncate">{saving ? '저장 중...' : '샘플 저장'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleUseElevenLabsNow(voice)}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 ${
-                      isUsed
-                        ? 'border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                        : 'kora-btn-primary'
-                    }`}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span className="truncate">{isUsed ? '사용 중' : '바로 쓰기'}</span>
-                  </button>
-                </div>
+              );
+            })}
+            {filteredElVoices.length > 60 && (
+              <div className="px-4 py-3 text-center text-[12px] text-[var(--kora-text-muted)] bg-[var(--kora-surface-2)]/50 tabular-nums">
+                전체 {filteredElVoices.length}개 중 상위 60개만 표시됩니다. 위 검색창에서 이름으로 원하는 목소리를 찾아 주세요.
               </div>
-            );
-          })
+            )}
+          </>
         )}
       </div>
     </section>
@@ -2670,13 +3134,16 @@ export const App: React.FC = () => {
     QWEN3_CUSTOM_SPEAKERS.find((s) => s.id === customSpeakerId) || QWEN3_CUSTOM_SPEAKERS[0];
   const visiblePcInstalledCount = visiblePcModels.filter((m) => m.installed).length;
   const visiblePcTotalCount = visiblePcModels.length > 0 ? visiblePcModels.length : 3;
-  const headerSubtitle = pcConnected
-    ? pcQwenBaseInstalled || androidQwen3BaseInstalled
-      ? 'PC Qwen3-TTS 1.7B 연결됨 · 오프라인 음성 준비됨'
-      : 'PC Qwen3-TTS 1.7B 연결됨 · 핵심 모델 설치 가능'
-    : androidQwen3BaseInstalled
-      ? '온디바이스 Qwen3-TTS 준비됨 · 오프라인 음성 사용 가능'
-      : '보이스 보관함과 음성 모델을 한 화면에서 관리합니다';
+  const headerSubtitle =
+    effectiveExecutionTarget === 'phone'
+      ? androidQwen3BaseInstalled
+        ? '이 폰 온디바이스 Qwen3-TTS 준비됨 · 오프라인 음성 사용 가능'
+        : '이 폰에서 목소리 생성 선택됨 · 온디바이스 모델 설치 가능'
+      : pcConnected
+        ? pcQwenBaseInstalled
+          ? 'PC Qwen3-TTS 1.7B 연결됨 · 오프라인 음성 준비됨'
+          : 'PC Qwen3-TTS 1.7B 연결됨 · 핵심 모델 설치 가능'
+        : '보이스 보관함과 음성 모델을 한 화면에서 관리합니다';
 
   const activeCreateTarget: 'pc' | 'android' = createUsesPc ? 'pc' : 'android';
   const activeCreateModelId =
@@ -2775,7 +3242,7 @@ export const App: React.FC = () => {
                       data-testid={`voice-emotion-chip-${chip.key}`}
                       aria-pressed={selected}
                       onClick={() => setTestEmotionKey(chip.key)}
-                      className={`min-h-[34px] px-2.5 rounded-lg text-[12px] font-semibold border transition-colors whitespace-nowrap ${
+                      className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold border transition-colors whitespace-nowrap ${
                         selected
                           ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                           : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -2817,7 +3284,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleSpeakSentence()}
-                className="min-h-[42px] px-3 rounded-xl bg-rose-500/15 text-rose-500 text-[13px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>취소</span>
@@ -2863,7 +3330,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={stopOriginalAudio}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500/15 text-rose-500 text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                  className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                   <span>정지</span>
@@ -3156,98 +3623,128 @@ export const App: React.FC = () => {
                     </div>
 
                     {/* Staged Upload Trimmer */}
-                    {staged && (
-                      <div className="kora-surface-tile rounded-2xl border-[var(--kora-accent)]/45 p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2 text-[12px]">
-                          <span className="font-semibold text-[var(--kora-text)] truncate">{stagedFileName}</span>
-                          <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
-                            {staged.durationSec.toFixed(1)}초
-                          </span>
-                        </div>
+                    {staged && (() => {
+                      const origDur = Math.max(0.8, Number(staged.originalDurationSec.toFixed(1)));
+                      const minClipSpan = Math.min(1.0, origDur);
+                      const maxTrimStart = Math.max(0, Number((origDur - minClipSpan).toFixed(1)));
+                      const safeTrimStart = Math.max(0, Math.min(maxTrimStart, trimStartSec));
+                      const minTrimEnd = Math.min(origDur, Number((safeTrimStart + minClipSpan).toFixed(1)));
+                      const maxTrimEnd = Math.max(
+                        minTrimEnd,
+                        Math.min(origDur, Number((safeTrimStart + 15).toFixed(1)))
+                      );
+                      const safeTrimEnd = Math.max(minTrimEnd, Math.min(maxTrimEnd, trimEndSec));
+                      const trimDisabled = maxTrimStart <= 0 && minTrimEnd >= maxTrimEnd;
 
-                        <div className="grid grid-cols-2 gap-2.5 text-[12px]">
-                          <label className="space-y-1">
-                            <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
-                              시작 · {trimStartSec.toFixed(1)}초
+                      return (
+                        <div className="kora-surface-tile rounded-2xl border-[var(--kora-accent)]/45 p-3.5 space-y-3">
+                          <div className="flex items-center justify-between gap-2 text-[12px]">
+                            <span className="font-semibold text-[var(--kora-text)] truncate">{stagedFileName}</span>
+                            <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                              {staged.durationSec.toFixed(1)}초
                             </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={Math.max(0.5, Number((staged.originalDurationSec - 1).toFixed(1)))}
-                              step={0.1}
-                              value={trimStartSec}
-                              onChange={(e) => {
-                                const s = Number(e.target.value);
-                                setTrimStartSec(s);
-                                if (trimEndSec < s + 1) setTrimEndSec(Math.min(staged.originalDurationSec, s + 3));
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5 text-[12px]">
+                            <label className="space-y-1">
+                              <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                                시작 · {safeTrimStart.toFixed(1)}초
+                              </span>
+                              <input
+                                type="range"
+                                min={0}
+                                max={maxTrimStart}
+                                step={0.1}
+                                disabled={maxTrimStart <= 0}
+                                value={safeTrimStart}
+                                onChange={(e) => {
+                                  const nextStart = Math.max(0, Math.min(maxTrimStart, Number(e.target.value)));
+                                  setTrimStartSec(nextStart);
+                                  const nextMinEnd = Math.min(
+                                    origDur,
+                                    Number((nextStart + minClipSpan).toFixed(1))
+                                  );
+                                  const nextMaxEnd = Math.max(
+                                    nextMinEnd,
+                                    Math.min(origDur, Number((nextStart + 15).toFixed(1)))
+                                  );
+                                  setTrimEndSec((prevEnd) =>
+                                    Math.max(nextMinEnd, Math.min(nextMaxEnd, prevEnd))
+                                  );
+                                }}
+                                className="w-full"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                                끝 · {safeTrimEnd.toFixed(1)}초 · 권장 3~15초
+                              </span>
+                              <input
+                                type="range"
+                                min={minTrimEnd}
+                                max={maxTrimEnd}
+                                step={0.1}
+                                disabled={trimDisabled || minTrimEnd >= maxTrimEnd}
+                                value={safeTrimEnd}
+                                onChange={(e) => {
+                                  const nextEnd = Math.max(minTrimEnd, Math.min(maxTrimEnd, Number(e.target.value)));
+                                  setTrimEndSec(nextEnd);
+                                }}
+                                className="w-full"
+                              />
+                            </label>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={stagedName}
+                            onChange={(e) => setStagedName(e.target.value)}
+                            placeholder="목소리 이름"
+                            className="kora-input w-full px-3.5 rounded-xl text-[13px]"
+                          />
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleToggleStagedPlayback}
+                              className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              {stagedPlaying ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3" />}
+                              <span>{stagedPlaying ? '정지' : '원본 듣기'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={conditioningBusy}
+                              onClick={() => void handleReconditionTrim()}
+                              className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Scissors className="w-3 h-3" />
+                              <span>구간 적용</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopOriginalAudio();
+                                rawBufferRef.current = null;
+                                setStaged(null);
                               }}
-                              className="w-full"
-                            />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
-                              끝 · {trimEndSec.toFixed(1)}초 · 권장 3~15초
-                            </span>
-                            <input
-                              type="range"
-                              min={Math.min(staged.originalDurationSec, trimStartSec + 1)}
-                              max={Math.min(staged.originalDurationSec, trimStartSec + 15)}
-                              step={0.1}
-                              value={trimEndSec}
-                              onChange={(e) => setTrimEndSec(Number(e.target.value))}
-                              className="w-full"
-                            />
-                          </label>
+                              className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold text-[var(--kora-text-muted)] whitespace-nowrap"
+                            >
+                              취소
+                            </button>
+                            <button
+                              type="button"
+                              disabled={registerBusy}
+                              onClick={() => void handleRegisterStagedVoice()}
+                              className="min-h-[42px] px-3.5 rounded-xl kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1 ml-auto whitespace-nowrap"
+                            >
+                              {registerBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                              <span>저장하고 쓰기</span>
+                            </button>
+                          </div>
                         </div>
-
-                        <input
-                          type="text"
-                          value={stagedName}
-                          onChange={(e) => setStagedName(e.target.value)}
-                          placeholder="목소리 이름"
-                          className="kora-input w-full px-3.5 rounded-xl text-[13px]"
-                        />
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={handleToggleStagedPlayback}
-                            className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                          >
-                            {stagedPlaying ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3" />}
-                            <span>{stagedPlaying ? '정지' : '원본 듣기'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={conditioningBusy}
-                            onClick={() => void handleReconditionTrim()}
-                            className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                          >
-                            <Scissors className="w-3 h-3" />
-                            <span>구간 적용</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              stopOriginalAudio();
-                              setStaged(null);
-                            }}
-                            className="min-h-[42px] px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-text-muted)] whitespace-nowrap"
-                          >
-                            취소
-                          </button>
-                          <button
-                            type="button"
-                            disabled={registerBusy}
-                            onClick={() => void handleRegisterStagedVoice()}
-                            className="min-h-[42px] px-3.5 rounded-xl kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1 ml-auto whitespace-nowrap"
-                          >
-                            {registerBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                            <span>저장하고 쓰기</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Voice Bank List */}
                     <div id="voiceBankList" className="space-y-2.5">
@@ -3278,15 +3775,27 @@ export const App: React.FC = () => {
                       ) : (
                         allBankVoices.map((entry) => {
                           const key = `${entry.source}:${entry.id}`;
+                          const hasLocalCopy =
+                            entry.source === 'local' || localByPcId.has(entry.id);
+                          const hasPcCopy =
+                            entry.source === 'pc' ||
+                            Boolean(entry.syncedToPc) ||
+                            Boolean(entry.pcVoiceId && pcIdSet.has(entry.pcVoiceId));
+                          const sourceBadgeLabel =
+                            hasLocalCopy && hasPcCopy
+                              ? effectiveExecutionTarget === 'phone'
+                                ? '기기 · PC'
+                                : 'PC · 기기'
+                              : entry.source === 'pc'
+                                ? 'PC'
+                                : '기기';
                           const isUsed =
-                            (activeProfile.mode === 'cloned_voice' ||
-                              routing.ttsProvider === 'pc_qwen3_tts_clone' ||
-                              routing.ttsProvider === 'ondevice_qwen3_tts_clone' ||
-                              routing.ttsProvider === 'ondevice_zonos3_clone' ||
-                              routing.ttsProvider === 'pc_zonos3_clone') &&
-                            activeProfile.mode !== 'custom_voice' &&
+                            activeProfile.mode === 'cloned_voice' &&
                             ((entry.source === 'pc' && activeProfile.voiceBankId === entry.id) ||
-                              (entry.source === 'local' && activeProfile.localVoiceBlobId === entry.id));
+                              (entry.source === 'local' &&
+                                (activeProfile.localVoiceBlobId === entry.id ||
+                                  (Boolean(entry.pcVoiceId) &&
+                                    activeProfile.voiceBankId === entry.pcVoiceId))));
                           const isOriginalPlaying = playingOriginalId === entry.id;
                           const menuOpen = openMenuKey === key;
 
@@ -3303,8 +3812,8 @@ export const App: React.FC = () => {
                                   <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
                                     {(entry.durationSec ?? 0).toFixed(1)}초
                                   </span>
-                                  <span className="px-2 py-0.5 rounded-md bg-[var(--kora-surface-3)] text-[12px] font-medium text-[var(--kora-text-secondary)] shrink-0">
-                                    {entry.source === 'pc' ? 'PC' : '기기'}
+                                  <span className="px-2 py-0.5 rounded-md bg-[var(--kora-surface-3)] text-[12px] font-medium text-[var(--kora-text-secondary)] shrink-0 whitespace-nowrap">
+                                    {sourceBadgeLabel}
                                   </span>
                                 </div>
                                 {isUsed && (
@@ -3334,7 +3843,7 @@ export const App: React.FC = () => {
                                   className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                                 >
                                   {isOriginalPlaying ? (
-                                    <Square className="w-3 h-3 fill-current text-rose-500" />
+                                    <Square className="w-3 h-3 fill-current text-[var(--kora-danger)]" />
                                   ) : (
                                     <Play className="w-3 h-3" />
                                   )}
@@ -3387,7 +3896,7 @@ export const App: React.FC = () => {
                                       <span>{isPcDesktopMode ? '폴더 열기' : '파일 저장'}</span>
                                     </button>
 
-                                    {entry.source === 'local' && pcBankReady && (
+                                    {entry.source === 'local' && pcBankReady && !hasPcCopy && (
                                       <button
                                         type="button"
                                         disabled={syncingId === entry.id}
@@ -3399,20 +3908,22 @@ export const App: React.FC = () => {
                                       </button>
                                     )}
 
-                                    {entry.source === 'local' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenRename(entry)}
-                                        className="w-full min-h-[42px] px-3 rounded-lg text-left text-[13px] font-medium text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)] flex items-center gap-2 whitespace-nowrap"
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5 text-[var(--kora-text-muted)]" />
-                                        <span>이름 변경</span>
-                                      </button>
-                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenRename(entry)}
+                                      className="w-full min-h-[42px] px-3 rounded-lg text-left text-[13px] font-medium text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)] flex items-center gap-2 whitespace-nowrap"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5 text-[var(--kora-text-muted)]" />
+                                      <span>이름 변경</span>
+                                    </button>
 
                                     <button
                                       type="button"
-                                      onClick={() => void handleDeleteVoice(entry)}
+                                      onClick={() => {
+                                        setOpenMenuKey(null);
+                                        setMenuAnchorEl(null);
+                                        setDeleteVoiceTarget(entry);
+                                      }}
                                       className="w-full min-h-[42px] px-3 rounded-lg text-left text-[13px] font-medium text-[var(--kora-danger)] hover:bg-rose-500/10 flex items-center gap-2 whitespace-nowrap"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -3431,14 +3942,26 @@ export const App: React.FC = () => {
                   {/* Bottom Status Bar */}
                   <div className="kora-surface-tile rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <span className="text-[12px] truncate text-[var(--kora-text-secondary)]">
-                      로컬 보이스 보관함 · 자동 동기화 활성
+                      {effectiveExecutionTarget === 'phone'
+                        ? '기기 보이스 보관함 · 오프라인 우선'
+                        : '로컬 보이스 보관함 · 자동 동기화 활성'}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
+                      {isPcDesktopMode && pcBankFolderPath && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPath('pc-bank-folder', pcBankFolderPath)}
+                          className="min-h-[42px] px-2.5 rounded-xl kora-btn-glass text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>{copiedPathId === 'pc-bank-folder' ? '복사됨' : '경로 복사'}</span>
+                        </button>
+                      )}
                       {isPcDesktopMode && (
                         <button
                           type="button"
                           onClick={() => void handleOpenPcVoicesFolder()}
-                          className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
+                          className="min-h-[42px] px-2.5 rounded-xl kora-btn-tonal text-[12px] font-semibold whitespace-nowrap"
                         >
                           폴더 열기
                         </button>
@@ -3489,7 +4012,7 @@ export const App: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void handleCancelAndroidInstall()}
-                                className="text-[12px] font-semibold text-[var(--kora-danger)] whitespace-nowrap"
+                                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] text-[12px] font-semibold whitespace-nowrap"
                               >
                                 취소
                               </button>
@@ -3625,7 +4148,7 @@ export const App: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void handleCancelPcInstall()}
-                                className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-500 text-[12px] font-semibold whitespace-nowrap"
+                                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] text-[12px] font-semibold whitespace-nowrap"
                               >
                                 취소
                               </button>
@@ -3831,7 +4354,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleResetTuning()}
-                      className="min-h-[38px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                      className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>기본값</span>
@@ -3986,13 +4509,15 @@ export const App: React.FC = () => {
                             void updateSelectedCharacterProfile({ autoPlayReplies: nextVal });
                           }
                         }}
-                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                          effectiveAutoRead ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-[var(--kora-border-strong)] transition-colors ${
+                          effectiveAutoRead ? 'bg-[var(--kora-accent)]' : 'bg-[var(--kora-surface-3)]'
                         }`}
                       >
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                            effectiveAutoRead ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                          className={`inline-block h-5 w-5 transform rounded-full shadow-sm transition-transform ${
+                            effectiveAutoRead
+                              ? 'translate-x-[21px] bg-[var(--kora-accent-ink)]'
+                              : 'translate-x-[2px] bg-[var(--kora-surface-modal)] dark:bg-[var(--kora-text)]'
                           }`}
                         />
                       </button>
@@ -4100,7 +4625,7 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={activeCreateDownloadProgress.onCancel}
-                          className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-500 text-[12px] font-semibold whitespace-nowrap"
+                          className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] text-[12px] font-semibold whitespace-nowrap"
                         >
                           취소
                         </button>
@@ -4182,15 +4707,32 @@ export const App: React.FC = () => {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={designBusy || !voiceDesignReadyNow}
-                      onClick={() => void handleGenerateVoiceDesign()}
-                      className="kora-btn-primary w-full min-h-[44px] rounded-xl px-4 text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
-                    >
-                      {designBusy && <Loader2 className="w-4 h-4 animate-spin" />}
-                      <span>{designBusy ? '목소리 샘플 생성 중' : '목소리 샘플 생성하기'}</span>
-                    </button>
+                    {designBusy ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="kora-btn-glass min-h-[44px] rounded-xl px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap opacity-80">
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--kora-accent-text)]" />
+                          <span>목소리 생성 중</span>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="voice-design-cancel-btn"
+                          onClick={() => void handleCancelVoiceDesign()}
+                          className="min-h-[44px] rounded-xl px-3 bg-[var(--kora-danger)]/15 border border-[var(--kora-danger)]/40 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <X className="w-4 h-4 shrink-0" />
+                          <span>생성 취소</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!voiceDesignReadyNow}
+                        onClick={() => void handleGenerateVoiceDesign()}
+                        className="kora-btn-primary w-full min-h-[44px] rounded-xl px-4 text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+                      >
+                        <span>목소리 샘플 생성하기</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="kora-glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 sm:gap-4">
@@ -4381,21 +4923,31 @@ export const App: React.FC = () => {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={customPreviewBusy || !customVoiceReadyNow}
-                        onClick={() => void handlePreviewCustomVoice()}
-                        className="kora-btn-glass min-h-[44px] rounded-xl px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-                      >
-                        {customPreviewBusy ? (
-                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                        ) : customPlaying ? (
-                          <Square className="w-3.5 h-3.5 fill-current text-rose-500 shrink-0" />
-                        ) : (
-                          <Volume2 className="w-4 h-4 shrink-0" />
-                        )}
-                        <span>{customPreviewBusy ? '합성 중' : customPlaying ? '정지' : '미리듣기'}</span>
-                      </button>
+                      {customPreviewBusy ? (
+                        <button
+                          type="button"
+                          data-testid="custom-voice-cancel-btn"
+                          onClick={() => void handleCancelCustomVoicePreview()}
+                          className="min-h-[44px] rounded-xl px-3 bg-[var(--kora-danger)]/15 border border-[var(--kora-danger)]/40 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <X className="w-4 h-4 shrink-0" />
+                          <span>합성 취소</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!customVoiceReadyNow}
+                          onClick={() => void handlePreviewCustomVoice()}
+                          className="kora-btn-glass min-h-[44px] rounded-xl px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                        >
+                          {customPlaying ? (
+                            <Square className="w-3.5 h-3.5 fill-current text-[var(--kora-danger)] shrink-0" />
+                          ) : (
+                            <Volume2 className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>{customPlaying ? '정지' : '미리듣기'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={customApplying || !selectedCharacter}
@@ -4426,6 +4978,63 @@ export const App: React.FC = () => {
         </main>
       </div>
 
+      {/* 2-Step Confirmation Modal for Voice Bank Entry Deletion */}
+      {deleteVoiceTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="목소리 삭제 확인"
+          onClick={() => {
+            if (!deletingVoice) setDeleteVoiceTarget(null);
+          }}
+        >
+          <div
+            className="kora-glass-modal w-full max-w-sm rounded-2xl border-[var(--kora-danger)]/40 p-4 sm:p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-[15px] font-bold text-[var(--kora-text)]">
+                  이 목소리를 삭제할까요?
+                </h3>
+                <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate tabular-nums">
+                  {deleteVoiceTarget.name}
+                  {typeof deleteVoiceTarget.durationSec === 'number'
+                    ? ` · ${deleteVoiceTarget.durationSec.toFixed(1)}초`
+                    : ''}
+                </p>
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed">
+                  보관함에서 선택한 목소리를 영구 삭제합니다. 이 목소리를 사용 중인 캐릭터의 연결도 함께 해제됩니다.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={deletingVoice}
+                onClick={() => setDeleteVoiceTarget(null)}
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap disabled:opacity-50"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={deletingVoice}
+                onClick={() => void handleConfirmDeleteVoice()}
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                {deletingVoice && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                <span>{deletingVoice ? '삭제 중' : '영구 삭제'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 2-Step Confirmation Modal for Voice Model Deletion */}
       {deleteVoiceModelTarget && (
         <div
@@ -4438,22 +5047,22 @@ export const App: React.FC = () => {
           }}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-[var(--kora-danger)]/40 bg-[var(--kora-surface-modal)] p-4 sm:p-5 space-y-3.5 shadow-xl"
+            className="kora-glass-modal w-full max-w-sm rounded-2xl border-[var(--kora-danger)]/40 p-4 sm:p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
                 <Trash2 className="w-4 h-4" />
               </div>
               <div className="min-w-0 space-y-1">
-                <h3 className="text-sm font-bold text-[var(--kora-text)]">
+                <h3 className="text-[15px] font-bold text-[var(--kora-text)]">
                   음성 모델을 영구 삭제할까요?
                 </h3>
-                <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                   {deleteVoiceModelTarget.name}
                   {deleteVoiceModelTarget.sizeLabel ? ` · ${deleteVoiceModelTarget.sizeLabel}` : ''}
                 </p>
-                <p className="text-xs text-[var(--kora-text-muted)] leading-relaxed">
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed">
                   실행 중인 음성 엔진을 안전하게 중지한 뒤 설치된 모델 파일을 완전히 삭제합니다. 필요할 때 언제든 다시 설치할 수 있습니다.
                 </p>
               </div>
@@ -4463,7 +5072,7 @@ export const App: React.FC = () => {
                 type="button"
                 disabled={deletingVoiceModel}
                 onClick={() => setDeleteVoiceModelTarget(null)}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 취소
               </button>
@@ -4471,9 +5080,9 @@ export const App: React.FC = () => {
                 type="button"
                 disabled={deletingVoiceModel}
                 onClick={() => void handleConfirmDeleteVoiceModel()}
-                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
-                {deletingVoiceModel && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {deletingVoiceModel && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
                 <span>{deletingVoiceModel ? '삭제 중' : '영구 삭제'}</span>
               </button>
             </div>
@@ -4484,17 +5093,19 @@ export const App: React.FC = () => {
       {/* Rename Voice Dialog */}
       {renameTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
-          onClick={() => setRenameTarget(null)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            if (!renameBusy) setRenameTarget(null);
+          }}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="목소리 이름 변경"
-            className="w-full max-w-sm rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3 shadow-xl"
+            className="kora-glass-modal w-full max-w-sm rounded-2xl p-4 sm:p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-sm font-bold text-[var(--kora-text)]">이름 변경</h3>
+            <h3 className="text-[15px] font-bold text-[var(--kora-text)]">목소리 이름 변경</h3>
             <input
               type="text"
               value={renameDraft}
@@ -4503,14 +5114,16 @@ export const App: React.FC = () => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') void handleConfirmRename();
               }}
-              className="kora-input w-full h-9 px-3 rounded-lg text-xs"
+              placeholder="새 목소리 이름"
+              className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px]"
               autoFocus
             />
-            <div className="flex justify-end gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={renameBusy}
                 onClick={() => setRenameTarget(null)}
-                className="h-8 px-3 rounded-lg border border-[var(--kora-border)] text-xs font-medium text-[var(--kora-text-secondary)]"
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 취소
               </button>
@@ -4518,9 +5131,10 @@ export const App: React.FC = () => {
                 type="button"
                 disabled={renameBusy || !renameDraft.trim()}
                 onClick={() => void handleConfirmRename()}
-                className="h-8 px-3 rounded-lg kora-btn-primary text-xs font-semibold disabled:opacity-45"
+                className="kora-btn-primary min-h-[42px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
               >
-                {renameBusy ? '저장 중...' : '저장'}
+                {renameBusy && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                <span>{renameBusy ? '저장 중' : '저장'}</span>
               </button>
             </div>
           </div>
@@ -4531,24 +5145,28 @@ export const App: React.FC = () => {
       {toast && (
         <div role="status" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,28rem)]">
           <div
-            className={`rounded-xl border px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2.5 text-xs font-medium ${
+            className={`rounded-2xl border px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2.5 text-[13px] font-medium ${
               toast.isError
-                ? 'border-rose-400/70 bg-rose-600 text-white'
-                : 'border-emerald-400/45 bg-zinc-900/95 text-white'
+                ? 'border-[var(--kora-danger)]/50 bg-[var(--kora-danger)] text-[var(--kora-accent-ink)]'
+                : 'kora-glass-modal border-[var(--kora-accent-border)] text-[var(--kora-text)]'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0 flex-1">
               {toast.isError ? (
                 <AlertCircle className="w-4 h-4 shrink-0" />
               ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
               )}
               <span className="break-words">{toast.message}</span>
             </div>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="h-7 px-2 rounded-md bg-white/15 text-white text-[12px] font-semibold shrink-0"
+              className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold shrink-0 whitespace-nowrap ${
+                toast.isError
+                  ? 'bg-black/15 text-[var(--kora-accent-ink)]'
+                  : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+              }`}
             >
               닫기
             </button>

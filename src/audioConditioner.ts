@@ -1,4 +1,4 @@
-const TARGET_SAMPLE_RATE = 44100;
+const TARGET_SAMPLE_RATE = 24000;
 const SILENCE_RMS_THRESHOLD = Math.pow(10, -40 / 20);
 const TARGET_RMS_LEVEL = Math.pow(10, -20 / 20);
 const MAX_GAIN_LINEAR = Math.pow(10, 12 / 20);
@@ -209,7 +209,7 @@ function computeWaveformPeaks(samples: Float32Array, bins = 64): number[] {
   return peaks;
 }
 
-async function decodeTo44kMonoFloat32(
+async function decodeToTargetMonoFloat32(
   arrayBuffer: ArrayBuffer,
   opts: { fileName?: string; mimeType?: string } = {}
 ): Promise<{ samples: Float32Array; originalDurationSec: number }> {
@@ -280,7 +280,7 @@ export async function conditionAudioArrayBuffer(
   buffer: ArrayBuffer,
   opts: { fileName?: string; mimeType?: string; trimStartSec?: number; trimEndSec?: number } = {}
 ): Promise<ConditionedReferenceAudio> {
-  const decoded = await decodeTo44kMonoFloat32(buffer, opts);
+  const decoded = await decodeToTargetMonoFloat32(buffer, opts);
   const sr = TARGET_SAMPLE_RATE;
   let samples = decoded.samples;
 

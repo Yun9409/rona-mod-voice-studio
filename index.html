@@ -1,9 +1,26 @@
 <!doctype html>
-<html lang="ko" class="dark">
+<html lang="ko">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>보이스 스튜디오</title>
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var theme = params.get('theme') || window.localStorage.getItem('rona_voice_studio_theme_v1');
+          if (theme === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+          var palette = params.get('palette') || window.localStorage.getItem('rona_voice_studio_palette_v1');
+          if (palette === 'arona' || palette === 'plana') {
+            document.documentElement.dataset.palette = palette;
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

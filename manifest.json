@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "id": "rona-mod-voice-studio",
   "name": "보이스 스튜디오",
-  "version": "1.8.7",
+  "version": "1.8.8",
   "tagline": "내 목소리 · 보이스 제작 · 외부 보이스",
   "description": "모바일 온디바이스 및 PC Qwen3-TTS 목소리 복제·보이스 디자인·커스텀 보이스 제작과 내 보이스 보관함, 외부 보이스 연동을 한 화면에서 관리하는 보이스 스튜디오",
   "icon": "mic",

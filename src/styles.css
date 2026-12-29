@@ -171,7 +171,20 @@ select {
   border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+.kora-glass-modal {
+  background-color: var(--kora-surface-modal);
+  border: 1px solid var(--kora-border-strong);
+  box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.dark .kora-glass-modal {
+  box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(0, 0, 0, 0.56);
 }
 
 @media (max-width: 768px) {
@@ -180,6 +193,11 @@ select {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+
+  .kora-glass-modal {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
 }
 
 .kora-glass-tile,
@@ -187,6 +205,25 @@ select {
   background-color: var(--kora-surface-2);
   border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight);
+}
+
+.touch-target {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.kora-press {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    transform 120ms var(--ease-out),
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.kora-press:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .kora-btn-primary {
@@ -200,6 +237,21 @@ select {
 }
 
 .kora-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.kora-btn-tonal {
+  background-color: var(--kora-tonal-bg);
+  color: var(--kora-tonal-text);
+  border: 1px solid transparent;
+  transition: filter 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.kora-btn-tonal:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.kora-btn-tonal:active:not(:disabled) {
   transform: scale(0.98);
 }
 
