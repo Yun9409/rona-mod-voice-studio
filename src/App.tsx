@@ -1383,13 +1383,6 @@ export const App: React.FC = () => {
     [mergedPcModels]
   );
 
-  const pcRuntimeReady = useMemo(
-    () =>
-      mergedPcModels.some((m) => m.id === 'runtime-audiocpp' && m.installed) ||
-      Boolean((pcAudioRaw?.qwen3Tts as { runtimeInstalled?: boolean } | undefined)?.runtimeInstalled),
-    [mergedPcModels, pcAudioRaw]
-  );
-
   const pcVoiceDesignModel = useMemo(
     () => mergedPcModels.find((m) => m.id === 'tts-qwen3-1.7b-voicedesign') || null,
     [mergedPcModels]
@@ -1451,6 +1444,18 @@ export const App: React.FC = () => {
   const androidQwen3CustomVoiceInstalled = Boolean(androidQwen3Status?.customVoiceInstalled);
   const androidQwen3Dl = androidQwen3Status?.activeDownload || null;
   const androidQwen3Busy = Boolean(androidQwen3Dl?.active || androidQwen3InstallingId);
+
+  const resolvePreferredCloneTtsProvider = useCallback(
+    (usePc: boolean): RonaVoiceTtsProvider =>
+      usePc
+        ? pcVoxCpm2Installed
+          ? 'pc_voxcpm2_tts'
+          : 'pc_qwen3_tts_clone'
+        : androidVoxCpm2Installed
+          ? 'ondevice_voxcpm2_tts'
+          : 'ondevice_qwen3_tts_clone',
+    [pcVoxCpm2Installed, androidVoxCpm2Installed]
+  );
 
   const mobileCoreModels = useMemo(() => {
     const qwen3List = androidQwen3Status?.models || [];
@@ -1911,7 +1916,7 @@ export const App: React.FC = () => {
       }
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: resolvePreferredCloneTtsProvider(usePc),
       });
       setStaged(null);
       rawBufferRef.current = null;
@@ -1988,7 +1993,7 @@ export const App: React.FC = () => {
       }
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: resolvePreferredCloneTtsProvider(usePc),
       });
       showToast(`"${entry.name}" 목소리를 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -2084,10 +2089,10 @@ export const App: React.FC = () => {
       const usingBasicPreset = activeProfile.mode === 'preset_voice';
       const syncedProvider: RonaVoiceTtsProvider =
         effectiveExecutionTarget === 'phone'
-          ? 'ondevice_qwen3_tts_clone'
+          ? resolvePreferredCloneTtsProvider(false)
           : usingBasicPreset
             ? 'pc_supertonic3_ko'
-            : 'pc_qwen3_tts_clone';
+            : resolvePreferredCloneTtsProvider(true);
       await updateRoutingPatch({ ttsProvider: syncedProvider });
     }
     cancelSynthRequestedRef.current = false;
@@ -2712,7 +2717,7 @@ export const App: React.FC = () => {
       }
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: resolvePreferredCloneTtsProvider(usePc),
       });
       await refreshAll(true);
       showToast(`"${saveName}" 목소리를 보관함에 저장하고 바로 연결했습니다.`);
@@ -2824,7 +2829,7 @@ export const App: React.FC = () => {
       });
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
+        ttsProvider: resolvePreferredCloneTtsProvider(usePc),
       });
       showToast(`${selectedCharacter.name} 캐릭터에 ${customSpeakerId} 커스텀 보이스를 적용했습니다.`);
     } catch (err) {
@@ -4219,15 +4224,6 @@ export const App: React.FC = () => {
                         })}
                       </div>
                     </div>
-
-                    <div className="kora-surface-tile rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <span className="text-[12px] truncate text-[var(--kora-text-secondary)]">
-                        필수 실행 엔진 자동 관리됨 · 목록 숨김
-                      </span>
-                      <span className="text-[12px] font-semibold whitespace-nowrap text-[var(--kora-accent-text)]">
-                        준비됨
-                      </span>
-                    </div>
                   </div>
                 ) : (
                   <div
@@ -4418,16 +4414,6 @@ export const App: React.FC = () => {
                           })
                         )}
                       </div>
-                    </div>
-
-                    {/* Bottom Hidden Runtime Status Bar */}
-                    <div className="kora-surface-tile rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <span className="text-[12px] truncate text-[var(--kora-text-secondary)]">
-                        필수 실행 엔진 자동 관리됨 · 목록 숨김
-                      </span>
-                      <span className="text-[12px] font-semibold whitespace-nowrap text-[var(--kora-accent-text)]">
-                        {pcRuntimeReady ? '준비됨' : '자동 관리'}
-                      </span>
                     </div>
                   </div>
                 )}
