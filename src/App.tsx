@@ -116,6 +116,8 @@ type ExtendedImportVoicePayload = Parameters<typeof window.rona.voice.importVoic
 type ExtendedDesignVoicePayload = Parameters<NonNullable<typeof window.rona.voice.designVoice>>[0] & {
   pitch?: number;
   preferDevice?: boolean;
+  provider?: string;
+  modelId?: string;
 };
 
 type ExtendedCustomVoicePayload = Parameters<
@@ -330,6 +332,13 @@ function describeVoiceModelGuide(model: {
   recommended?: boolean;
 }): VoiceModelGuideMeta {
   const key = `${model.id || ''} ${model.name || ''}`.toLowerCase();
+  if (key.includes('voxcpm2')) {
+    return {
+      roleTag: '48kHz 자연 음성 · 복제 · 디자인',
+      recommendedBadge: '추천',
+      summary: '48kHz 고음질 한국어 보이스 클로닝과 글 묘사 기반 보이스 디자인을 함께 지원합니다.',
+    };
+  }
   if (key.includes('qwen3-1.7b-voicedesign') || key.includes('보이스 디자인')) {
     return {
       roleTag: '보이스 디자인',
@@ -407,7 +416,7 @@ function describeVoiceModelGuide(model: {
     return {
       roleTag: '복제 실행 엔진',
       recommendedBadge: '필수',
-      summary: 'Qwen3-TTS 목소리 복제 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
+      summary: 'VoxCPM2 및 Qwen3-TTS 음성 모델을 실행하는 핵심 엔진입니다. 모델 설치 시 자동으로 함께 준비됩니다.',
     };
   }
   if (key.includes('sherpa')) {
@@ -459,6 +468,9 @@ function buildOptimalVoiceRoutingPatchForModel(
     koreanLanguageLock: true,
   };
   if (target === 'android') {
+    if (id.includes('voxcpm2')) {
+      return { ...base, ttsProvider: 'ondevice_voxcpm2_tts', supertonicSteps: 6 };
+    }
     if (id.includes('qwen3-tts') || id.includes('tts-qwen3')) {
       return { ...base, ttsProvider: 'ondevice_qwen3_tts_clone', supertonicSteps: 6 };
     }
@@ -481,6 +493,9 @@ function buildOptimalVoiceRoutingPatchForModel(
   }
 
   // PC environment optimal defaults
+  if (id.includes('voxcpm2')) {
+    return { ...base, ttsProvider: 'pc_voxcpm2_tts', supertonicSteps: 8 };
+  }
   if (id.includes('qwen3-1.7b') || id.includes('qwen3-tts') || id.includes('tts-qwen3')) {
     return { ...base, ttsProvider: 'pc_qwen3_tts_clone', supertonicSteps: 8 };
   }
@@ -1335,6 +1350,7 @@ export const App: React.FC = () => {
       }
     }
     const preferredOrder: Record<string, number> = {
+      'tts-voxcpm2-q8': -1,
       'tts-qwen3-1.7b-base': 0,
       'stt-qwen3-asr-0.6b': 1,
       'stt-whisper-ko-turbo': 2,
@@ -1391,6 +1407,21 @@ export const App: React.FC = () => {
       (pcAudioRaw?.qwen3Tts as { customVoiceInstalled?: boolean } | undefined)?.customVoiceInstalled
   );
 
+  const pcVoxCpm2Artifact = useMemo(
+    () =>
+      pcArtifacts.find((a) => a.id === 'tts-voxcpm2-q8') ||
+      mergedPcModels.find((m) => m.id === 'tts-voxcpm2-q8') ||
+      null,
+    [pcArtifacts, mergedPcModels]
+  );
+  const pcVoxCpm2Installed = Boolean(
+    pcVoxCpm2Artifact?.installed ||
+      (pcAudioRaw?.voxcpm2 as { installed?: boolean } | undefined)?.installed ||
+      Boolean(
+        (pcAudioRaw?.engines as { tts?: { voxcpm2_tts?: { available?: boolean } } } | undefined)?.tts
+          ?.voxcpm2_tts?.available
+      )
+  );
   const qwenBaseArtifact = useMemo(
     () =>
       pcArtifacts.find((a) => a.id === 'tts-qwen3-1.7b-base') ||
@@ -1407,6 +1438,10 @@ export const App: React.FC = () => {
       )
   );
   const androidQwen3Status = status?.androidQwen3Tts || catalog?.androidQwen3Tts || null;
+  const androidVoxCpm2Installed = Boolean(
+    androidQwen3Status?.voxcpm2Installed ||
+      (androidQwen3Status?.models || []).some((m) => m.id === 'voxcpm2-q8' && m.installed)
+  );
   const androidQwen3BaseInstalled = Boolean(
     androidQwen3Status?.baseInstalled ||
       androidQwen3Status?.base06bInstalled ||
@@ -1419,6 +1454,10 @@ export const App: React.FC = () => {
 
   const mobileCoreModels = useMemo(() => {
     const qwen3List = androidQwen3Status?.models || [];
+    const voxModel =
+      qwen3List.find((m) => m.id === 'voxcpm2-q8') ||
+      androidModels.find((m) => m.id === 'voxcpm2-q8') ||
+      null;
     const base06 =
       qwen3List.find((m) => m.id === 'qwen3-tts-0.6b-base') ||
       androidModels.find((m) => m.id === 'qwen3-tts-0.6b-base') ||
@@ -1444,6 +1483,18 @@ export const App: React.FC = () => {
           m.id === 'stt-qwen3-asr-0.6b' ||
           (m.id || '').toLowerCase().includes('qwen3-asr')
       ) || null;
+    const voxPrimaryItem = {
+      id: 'voxcpm2-q8',
+      name: 'VoxCPM2 한국어 자연 음성',
+      description: describeVoiceModelRole({ id: 'voxcpm2-q8', name: 'VoxCPM2 한국어 자연 음성' }),
+      roleTag: '48kHz 자연 음성 · 복제 · 디자인',
+      sizeHint: voxModel?.sizeHint || '약 3.0 GB',
+      sizeBytes: voxModel?.sizeBytes || 0,
+      installed: androidVoxCpm2Installed || Boolean(voxModel?.installed),
+      recommended: true,
+      kind: 'qwen3_tts' as const,
+      ttsProvider: 'ondevice_voxcpm2_tts' as RonaVoiceTtsProvider,
+    };
     const basePrimaryItem =
       resolvedBaseId === 'qwen3-tts-1.7b-base'
         ? {
@@ -1454,7 +1505,9 @@ export const App: React.FC = () => {
             sizeHint: activeBase?.sizeHint || '약 2.7 GB',
             sizeBytes: activeBase?.sizeBytes || 0,
             installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
+            recommended: false,
             kind: 'qwen3_tts' as const,
+            ttsProvider: 'ondevice_qwen3_tts_clone' as RonaVoiceTtsProvider,
           }
         : {
             id: resolvedBaseId,
@@ -1464,7 +1517,9 @@ export const App: React.FC = () => {
             sizeHint: activeBase?.sizeHint || '약 2.0 GB',
             sizeBytes: activeBase?.sizeBytes || 0,
             installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
+            recommended: false,
             kind: 'qwen3_tts' as const,
+            ttsProvider: 'ondevice_qwen3_tts_clone' as RonaVoiceTtsProvider,
           };
     const items: Array<{
       id: string;
@@ -1474,8 +1529,10 @@ export const App: React.FC = () => {
       sizeHint: string;
       sizeBytes: number;
       installed: boolean;
+      recommended?: boolean;
       kind: 'qwen3_tts' | 'sherpa_asr';
-    }> = [basePrimaryItem];
+      ttsProvider?: RonaVoiceTtsProvider;
+    }> = [voxPrimaryItem, basePrimaryItem];
     if (base06Installed && base17Installed) {
       items.push({
         id: 'qwen3-tts-1.7b-base',
@@ -1485,7 +1542,9 @@ export const App: React.FC = () => {
         sizeHint: base17?.sizeHint || '약 2.7 GB',
         sizeBytes: base17?.sizeBytes || 0,
         installed: true,
+        recommended: false,
         kind: 'qwen3_tts',
+        ttsProvider: 'ondevice_qwen3_tts_clone',
       });
     }
     items.push({
@@ -1496,10 +1555,11 @@ export const App: React.FC = () => {
       sizeHint: asrModel?.sizeHint || '약 520 MB',
       sizeBytes: asrModel?.sizeBytes || 0,
       installed: Boolean(asrModel?.installed),
+      recommended: false,
       kind: 'sherpa_asr',
     });
     return items;
-  }, [androidQwen3Status, androidModels, androidQwen3BaseInstalled]);
+  }, [androidQwen3Status, androidModels, androidVoxCpm2Installed, androidQwen3BaseInstalled]);
 
   const visibleMobileInstalledCount = mobileCoreModels.filter((m) => m.installed).length;
   const androidActiveDownload = androidQwen3Dl?.active
@@ -1558,14 +1618,20 @@ export const App: React.FC = () => {
       activeProfile.mode === 'preset_voice' || routing.ttsProvider === 'pc_supertonic3_ko';
     const nextProvider: RonaVoiceTtsProvider =
       target === 'phone'
-        ? routing.ttsProvider === 'pc_zonos3_clone'
-          ? 'ondevice_zonos3_clone'
-          : 'ondevice_qwen3_tts_clone'
+        ? routing.ttsProvider === 'pc_voxcpm2_tts' ||
+          (androidVoxCpm2Installed && !androidQwen3BaseInstalled)
+          ? 'ondevice_voxcpm2_tts'
+          : routing.ttsProvider === 'pc_zonos3_clone'
+            ? 'ondevice_zonos3_clone'
+            : 'ondevice_qwen3_tts_clone'
         : usingBasicPreset
           ? 'pc_supertonic3_ko'
-          : routing.ttsProvider === 'ondevice_zonos3_clone'
-            ? 'pc_zonos3_clone'
-            : 'pc_qwen3_tts_clone';
+          : routing.ttsProvider === 'ondevice_voxcpm2_tts' ||
+              (pcVoxCpm2Installed && !pcQwenBaseInstalled)
+            ? 'pc_voxcpm2_tts'
+            : routing.ttsProvider === 'ondevice_zonos3_clone'
+              ? 'pc_zonos3_clone'
+              : 'pc_qwen3_tts_clone';
     await updateRoutingPatch({ ttsProvider: nextProvider });
     showToast(
       target === 'phone'
@@ -1643,6 +1709,8 @@ export const App: React.FC = () => {
       return `기본 한국어 목소리 ${(routing.supertonicSpeakerId ?? 0) + 1}`;
     }
     if (
+      routing.ttsProvider === 'pc_voxcpm2_tts' ||
+      routing.ttsProvider === 'ondevice_voxcpm2_tts' ||
       routing.ttsProvider === 'pc_qwen3_tts_clone' ||
       routing.ttsProvider === 'ondevice_qwen3_tts_clone' ||
       routing.ttsProvider === 'ondevice_zonos3_clone' ||
@@ -2366,6 +2434,7 @@ export const App: React.FC = () => {
     try {
       const idsToInstall = [artifactId];
       if (
+        artifactId === 'tts-voxcpm2-q8' ||
         artifactId === 'tts-qwen3-1.7b-base' ||
         artifactId === 'tts-qwen3-1.7b-voicedesign' ||
         artifactId === 'tts-qwen3-1.7b-customvoice'
@@ -2480,9 +2549,15 @@ export const App: React.FC = () => {
   }, [elVoices, elFilterTab, elSearchQuery]);
 
   const createUsesPc = effectiveExecutionTarget === 'pc';
+  const voiceDesignUsesVoxCpm2 = createUsesPc
+    ? Boolean(pcVoxCpm2Installed && (routing.ttsProvider === 'pc_voxcpm2_tts' || !pcVoiceDesignInstalled))
+    : Boolean(
+        androidVoxCpm2Installed &&
+          (routing.ttsProvider === 'ondevice_voxcpm2_tts' || !androidQwen3VoiceDesignInstalled)
+      );
   const voiceDesignReadyNow = createUsesPc
-    ? pcVoiceDesignInstalled
-    : androidQwen3VoiceDesignInstalled;
+    ? pcVoiceDesignInstalled || pcVoxCpm2Installed
+    : androidQwen3VoiceDesignInstalled || androidVoxCpm2Installed;
   const customVoiceReadyNow = createUsesPc
     ? pcCustomVoiceInstalled
     : androidQwen3CustomVoiceInstalled;
@@ -2529,6 +2604,11 @@ export const App: React.FC = () => {
         pitch: effectivePitch,
         language: 'ko',
         preferDevice: effectiveExecutionTarget === 'phone',
+        ...(voiceDesignUsesVoxCpm2
+          ? createUsesPc
+            ? { provider: 'voxcpm2_tts' }
+            : { modelId: 'voxcpm2-q8' }
+          : {}),
       };
       const res = await window.rona.voice.designVoice(payload);
       if (designGenRef.current !== gen) return;
@@ -3133,44 +3213,52 @@ export const App: React.FC = () => {
   const selectedCustomSpeaker =
     QWEN3_CUSTOM_SPEAKERS.find((s) => s.id === customSpeakerId) || QWEN3_CUSTOM_SPEAKERS[0];
   const visiblePcInstalledCount = visiblePcModels.filter((m) => m.installed).length;
-  const visiblePcTotalCount = visiblePcModels.length > 0 ? visiblePcModels.length : 3;
+  const visiblePcTotalCount = visiblePcModels.length > 0 ? visiblePcModels.length : 4;
   const headerSubtitle =
     effectiveExecutionTarget === 'phone'
-      ? androidQwen3BaseInstalled
-        ? '이 폰 온디바이스 Qwen3-TTS 준비됨 · 오프라인 음성 사용 가능'
-        : '이 폰에서 목소리 생성 선택됨 · 온디바이스 모델 설치 가능'
+      ? androidVoxCpm2Installed && routing.ttsProvider === 'ondevice_voxcpm2_tts'
+        ? '이 폰 온디바이스 VoxCPM2 준비됨 · 48kHz 오프라인 음성 사용 가능'
+        : androidVoxCpm2Installed || androidQwen3BaseInstalled
+          ? '이 폰 온디바이스 음성 엔진 준비됨 · 오프라인 음성 사용 가능'
+          : '이 폰에서 목소리 생성 선택됨 · 온디바이스 모델 설치 가능'
       : pcConnected
-        ? pcQwenBaseInstalled
-          ? 'PC Qwen3-TTS 1.7B 연결됨 · 오프라인 음성 준비됨'
-          : 'PC Qwen3-TTS 1.7B 연결됨 · 핵심 모델 설치 가능'
+        ? pcVoxCpm2Installed && routing.ttsProvider === 'pc_voxcpm2_tts'
+          ? 'PC VoxCPM2 연결됨 · 48kHz 자연 음성 준비됨'
+          : pcVoxCpm2Installed || pcQwenBaseInstalled
+            ? 'PC 음성 엔진 연결됨 · 오프라인 음성 준비됨'
+            : 'PC 음성 서버 연결됨 · 핵심 모델 설치 가능'
         : '보이스 보관함과 음성 모델을 한 화면에서 관리합니다';
 
   const activeCreateTarget: 'pc' | 'android' = createUsesPc ? 'pc' : 'android';
   const activeCreateModelId =
     activeCreateTarget === 'pc'
       ? createMode === 'design'
-        ? 'tts-qwen3-1.7b-voicedesign'
+        ? 'tts-voxcpm2-q8'
         : 'tts-qwen3-1.7b-customvoice'
       : createMode === 'design'
-        ? 'qwen3-tts-1.7b-voicedesign'
+        ? 'voxcpm2-q8'
         : 'qwen3-tts-1.7b-customvoice';
   const activeCreateModelName =
-    createMode === 'design' ? 'Qwen3-TTS 1.7B 보이스 디자인' : 'Qwen3-TTS 1.7B 커스텀 보이스';
+    createMode === 'design' ? 'VoxCPM2 한국어 자연 음성' : 'Qwen3-TTS 1.7B 커스텀 보이스';
   const activeCreateModelReady =
     createMode === 'design' ? voiceDesignReadyNow : customVoiceReadyNow;
   const activeCreateModelBadge =
     activeCreateTarget === 'pc'
       ? createMode === 'design'
-        ? activeCreateModelReady
-          ? 'PC 1.7B-VoiceDesign 준비됨'
-          : 'PC 1.7B-VoiceDesign 미설치'
+        ? voiceDesignUsesVoxCpm2
+          ? 'PC VoxCPM2 보이스 디자인 준비됨'
+          : activeCreateModelReady
+            ? 'PC 1.7B-VoiceDesign 준비됨'
+            : 'PC 보이스 디자인 모델 미설치'
         : activeCreateModelReady
           ? 'PC 1.7B-CustomVoice 준비됨'
           : 'PC 1.7B-CustomVoice 미설치'
       : createMode === 'design'
-        ? activeCreateModelReady
-          ? '기기 VoiceDesign 준비됨'
-          : '기기 VoiceDesign 미설치'
+        ? voiceDesignUsesVoxCpm2
+          ? '기기 VoxCPM2 보이스 디자인 준비됨'
+          : activeCreateModelReady
+            ? '기기 VoiceDesign 준비됨'
+            : '기기 보이스 디자인 모델 미설치'
         : activeCreateModelReady
           ? '기기 CustomVoice 준비됨'
           : '기기 CustomVoice 미설치';
@@ -3992,12 +4080,12 @@ export const App: React.FC = () => {
                         </div>
                         <span
                           className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 ${
-                            androidQwen3BaseInstalled
+                            androidVoxCpm2Installed || androidQwen3BaseInstalled
                               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                               : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
                           }`}
                         >
-                          {androidQwen3BaseInstalled ? '준비됨' : '설치 필요'}
+                          {androidVoxCpm2Installed || androidQwen3BaseInstalled ? '준비됨' : '설치 필요'}
                         </span>
                       </div>
 
@@ -4037,18 +4125,29 @@ export const App: React.FC = () => {
                               (!androidQwen3InstallingId || androidQwen3InstallingId === m.id)
                             : androidInstallingId === m.id;
                           const sizeLabel = formatBytesHuman(m.sizeBytes) || m.sizeHint;
+                          const isSelectedTts =
+                            Boolean(m.ttsProvider) && routing.ttsProvider === m.ttsProvider;
                           return (
                             <div
                               key={m.id}
                               data-testid={`mobile-core-model-${m.id}`}
-                              className="kora-surface-tile rounded-xl p-3 flex items-center justify-between gap-2"
+                              className={`kora-surface-tile rounded-xl p-3 flex items-center justify-between gap-2 ${
+                                m.recommended
+                                  ? 'border border-[var(--kora-accent)]/35'
+                                  : ''
+                              }`}
                             >
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <HardDrive className="w-3.5 h-3.5 text-[var(--kora-text-muted)] shrink-0" />
                                   <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                                     {m.name}
                                   </span>
+                                  {m.recommended && (
+                                    <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap">
+                                      추천
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
                                   {m.roleTag}
@@ -4056,6 +4155,29 @@ export const App: React.FC = () => {
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {m.installed && m.ttsProvider && (
+                                  <button
+                                    type="button"
+                                    disabled={isSelectedTts}
+                                    onClick={() => {
+                                      if (!m.ttsProvider) return;
+                                      void updateRoutingPatch({
+                                        enabled: true,
+                                        koreanLanguageLock: true,
+                                        ttsProvider: m.ttsProvider,
+                                      });
+                                      showToast(`${m.name} 모델을 기본 음성 엔진으로 선택했습니다.`);
+                                    }}
+                                    className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                                      isSelectedTts
+                                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent)]/35'
+                                        : 'kora-btn-tonal'
+                                    }`}
+                                  >
+                                    {isSelectedTts && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                    <span>{isSelectedTts ? '선택됨' : '선택'}</span>
+                                  </button>
+                                )}
                                 {m.installed ? (
                                   <button
                                     type="button"
@@ -4195,11 +4317,25 @@ export const App: React.FC = () => {
                               pcInstallingId === model.id ||
                               (pcInstallStatus?.running && pcInstallStatus.artifactId === model.id);
                             const guide = describeVoiceModelGuide(model);
+                            const pcTtsProvider: RonaVoiceTtsProvider | null =
+                              model.id === 'tts-voxcpm2-q8'
+                                ? 'pc_voxcpm2_tts'
+                                : model.id === 'tts-qwen3-1.7b-base'
+                                  ? 'pc_qwen3_tts_clone'
+                                  : null;
+                            const isSelectedPcTts =
+                              Boolean(pcTtsProvider) && routing.ttsProvider === pcTtsProvider;
+                            const isTopRecommended = model.id === 'tts-voxcpm2-q8';
 
                             return (
                               <div
                                 key={model.id}
-                                className="kora-surface-tile rounded-xl p-3 space-y-2"
+                                data-testid={`pc-core-model-${model.id}`}
+                                className={`kora-surface-tile rounded-xl p-3 space-y-2 ${
+                                  isTopRecommended
+                                    ? 'border border-[var(--kora-accent)]/35'
+                                    : ''
+                                }`}
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0 space-y-1">
@@ -4207,6 +4343,11 @@ export const App: React.FC = () => {
                                       <span className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
                                         {model.name}
                                       </span>
+                                      {isTopRecommended && (
+                                        <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap">
+                                          추천
+                                        </span>
+                                      )}
                                       <span className="px-2 py-0.5 rounded-md bg-[var(--kora-surface-3)] text-[12px] font-medium text-[var(--kora-text-secondary)] whitespace-nowrap">
                                         {guide.roleTag}
                                       </span>
@@ -4217,6 +4358,28 @@ export const App: React.FC = () => {
                                   </div>
 
                                   <div className="flex items-center gap-1.5 shrink-0">
+                                    {model.installed && pcTtsProvider && (
+                                      <button
+                                        type="button"
+                                        disabled={isSelectedPcTts}
+                                        onClick={() => {
+                                          void updateRoutingPatch({
+                                            enabled: true,
+                                            koreanLanguageLock: true,
+                                            ttsProvider: pcTtsProvider,
+                                          });
+                                          showToast(`${model.name} 모델을 기본 음성 엔진으로 선택했습니다.`);
+                                        }}
+                                        className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                                          isSelectedPcTts
+                                            ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent)]/35'
+                                            : 'kora-btn-tonal'
+                                        }`}
+                                      >
+                                        {isSelectedPcTts && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                        <span>{isSelectedPcTts ? '선택됨' : '선택'}</span>
+                                      </button>
+                                    )}
                                     {model.installed && status?.pcAllowed ? (
                                       <button
                                         type="button"
