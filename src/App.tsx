@@ -499,6 +499,27 @@ function describeCharacterVoice(
   return { label: `기본 한국어 ${spk + 1}`, kind: 'preset' };
 }
 
+const PlaybackElapsedTimer: React.FC<{ active: boolean }> = React.memo(({ active }) => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      setElapsedSec((Date.now() - started) / 1000);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return (
+    <span className="font-mono text-[12px] font-semibold text-[var(--kora-text-muted)] tabular-nums">
+      {formatElapsedTime(elapsedSec)}
+    </span>
+  );
+});
+
 const DEFAULT_ROUTING: RonaVoiceRoutingConfig = {
   enabled: true,
   sttProvider: 'auto_korean_best',
@@ -631,7 +652,6 @@ export const App: React.FC = () => {
   // Playback & model installation state
   const [sampleText, setSampleText] = useState<string>(loadInitialPreviewSample);
   const [synthesizing, setSynthesizing] = useState(false);
-  const [playbackElapsedSec, setPlaybackElapsedSec] = useState(0);
   const [playingOriginalId, setPlayingOriginalId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -682,6 +702,9 @@ export const App: React.FC = () => {
       ]);
       if (info?.theme) {
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
+      }
+      if (info?.palette === 'arona' || info?.palette === 'plana') {
+        document.documentElement.dataset.palette = info.palette;
       }
       const lp = info?.launchPayload as { characterId?: string } | undefined;
       const activeId = lp?.characterId || activeChat?.characterId || '';
@@ -827,8 +850,11 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void syncTheme();
-    const unsubTheme = window.rona?.ui?.onThemeChange?.((theme) => {
+    const unsubTheme = window.rona?.ui?.onThemeChange?.((theme, palette) => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
+      if (palette === 'arona' || palette === 'plana') {
+        document.documentElement.dataset.palette = palette;
+      }
     });
     void refreshAll();
     return () => {
@@ -846,19 +872,6 @@ export const App: React.FC = () => {
   const [guideOpen, setGuideOpen] = useState(false);
   const pendingPcInstallRef = useRef<{ id: string; name: string } | null>(null);
   const lastAppliedPcFinishAtRef = useRef<number>(0);
-
-  useEffect(() => {
-    if (!isAnyAudioActive) {
-      setPlaybackElapsedSec(0);
-      return;
-    }
-    const started = Date.now();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      setPlaybackElapsedSec((Date.now() - started) / 1000);
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [isAnyAudioActive]);
 
   const pcDownloadRunning = Boolean(status?.pcInstallStatus?.running || catalog?.pcInstallStatus?.running);
   const androidDownloadRunning = Boolean(
@@ -3736,9 +3749,7 @@ export const App: React.FC = () => {
                     </span>
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-[12px] font-semibold text-[var(--kora-text-muted)] tabular-nums">
-                      {formatElapsedTime(playbackElapsedSec)}
-                    </span>
+                    <PlaybackElapsedTimer active={isAnyAudioActive} />
                     {(playingOriginalId || elPlayingVoiceId || stagedPlaying) && (
                       <button
                         type="button"
@@ -4131,6 +4142,7 @@ export const App: React.FC = () => {
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') void handleConfirmRename();
               }}
               className="kora-input w-full h-9 px-3 rounded-lg text-xs"

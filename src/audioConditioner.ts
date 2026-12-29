@@ -326,15 +326,22 @@ export async function conditionAudioArrayBuffer(
     throw new Error('참고 음성이 너무 짧습니다. 1초 이상의 또렷한 한국어 발화를 선택해 주세요.');
   }
 
+  const isManualTrim = hasStart || hasEnd;
   if (active.length > maxActiveSamples) {
-    const searchStart = Math.min(Math.max(0, Math.round(CROP_SEARCH_START_SEC * sr) - leadPad), maxActiveSamples);
     let bestCut = maxActiveSamples;
-    let minRms = Number.POSITIVE_INFINITY;
-    for (let pos = searchStart; pos + frameLen <= maxActiveSamples; pos += frameLen) {
-      const rms = computeFrameRms(active, pos, frameLen);
-      if (rms < minRms) {
-        minRms = rms;
-        bestCut = pos + Math.floor(frameLen / 2);
+    if (!isManualTrim) {
+      const minSearchStart = Math.max(
+        Math.round(CROP_SEARCH_START_SEC * sr) - leadPad,
+        maxActiveSamples - Math.round(3.0 * sr)
+      );
+      const searchStart = Math.min(Math.max(0, minSearchStart), maxActiveSamples);
+      let minRms = Number.POSITIVE_INFINITY;
+      for (let pos = searchStart; pos + frameLen <= maxActiveSamples; pos += frameLen) {
+        const rms = computeFrameRms(active, pos, frameLen);
+        if (rms < minRms) {
+          minRms = rms;
+          bestCut = pos + Math.floor(frameLen / 2);
+        }
       }
     }
     active = new Float32Array(active.subarray(0, Math.min(bestCut, maxActiveSamples)));
