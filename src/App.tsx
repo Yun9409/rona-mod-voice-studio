@@ -126,11 +126,6 @@ interface PcAudioModelInfo {
   path?: string;
 }
 
-const SPEAKER_OPTIONS = Array.from({ length: 10 }, (_, idx) => ({
-  id: idx,
-  label: `기본 한국어 목소리 ${idx + 1}`,
-}));
-
 const PREVIEW_SAMPLE_STORAGE_KEY = 'rona_voice_preview_sample_v1';
 
 const DEFAULT_PREVIEW_SAMPLE =
@@ -481,13 +476,16 @@ function buildOptimalVoiceRoutingPatchForModel(
     koreanLanguageLock: true,
   };
   if (target === 'android') {
+    if (id.includes('qwen3-tts') || id.includes('tts-qwen3')) {
+      return { ...base, ttsProvider: 'ondevice_qwen3_tts_clone', supertonicSteps: 6 };
+    }
     if (id.includes('zonos')) {
       return { ...base, ttsProvider: 'ondevice_zonos3_clone', supertonicSteps: 6 };
     }
     if (id.includes('supertonic')) {
       return { ...base, ttsProvider: 'ondevice_supertonic3_ko', supertonicSteps: 6 };
     }
-    if (id.includes('qwen3')) {
+    if (id.includes('qwen3-asr') || id.includes('qwen3_asr')) {
       return { ...base, sttProvider: 'ondevice_sherpa_qwen3_asr' };
     }
     if (id.includes('streaming-zipformer')) {
@@ -677,7 +675,6 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [testTextOpen, setTestTextOpen] = useState(false);
   const [testEmotionKey, setTestEmotionKey] = useState<string>('neutral');
-  const [basicSpeakersOpen, setBasicSpeakersOpen] = useState(false);
   const [engineModelsOpen, setEngineModelsOpen] = useState(false);
   const [preferredTarget, setPreferredTarget] = useState<VoiceExecutionTarget>(loadInitialExecutionTarget);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
@@ -734,7 +731,7 @@ export const App: React.FC = () => {
   const [playingOriginalId, setPlayingOriginalId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
-  const [androidZonosInstalling, setAndroidZonosInstalling] = useState(false);
+  const [androidQwen3InstallingId, setAndroidQwen3InstallingId] = useState<string | null>(null);
   const [androidInstallingId, setAndroidInstallingId] = useState<string | null>(null);
   const [pcInstallingId, setPcInstallingId] = useState<string | null>(null);
 
@@ -894,6 +891,7 @@ export const App: React.FC = () => {
         };
         setRouting(normalizedRt);
         if (
+          normalizedRt.ttsProvider === 'ondevice_qwen3_tts_clone' ||
           normalizedRt.ttsProvider === 'ondevice_zonos3_clone' ||
           normalizedRt.ttsProvider === 'ondevice_supertonic3_ko'
         ) {
@@ -979,9 +977,10 @@ export const App: React.FC = () => {
   const pcDownloadRunning = Boolean(status?.pcInstallStatus?.running || catalog?.pcInstallStatus?.running);
   const androidDownloadRunning = Boolean(
     status?.androidDownload?.active ||
+      status?.androidQwen3Tts?.activeDownload?.active ||
       status?.androidZonosDownload?.active ||
       androidInstallingId ||
-      androidZonosInstalling
+      androidQwen3InstallingId
   );
 
   useEffect(() => {
@@ -1055,11 +1054,12 @@ export const App: React.FC = () => {
           }
         }
         if (!st.androidDownload?.active) setAndroidInstallingId(null);
-        if (!st.androidZonosDownload?.active) setAndroidZonosInstalling(false);
+        if (!st.androidQwen3Tts?.activeDownload?.active) setAndroidQwen3InstallingId(null);
 
         if (
           st.pcInstallStatus?.running ||
           st.androidDownload?.active ||
+          st.androidQwen3Tts?.activeDownload?.active ||
           st.androidZonosDownload?.active
         ) {
           scheduleNext(1200);
@@ -1279,9 +1279,71 @@ export const App: React.FC = () => {
           ?.qwen3_tts_clone?.available
       )
   );
-  const androidZonosInstalled = Boolean(status?.androidZonosInstalled || status?.androidZonosReady);
-  const androidZonosDl = status?.androidZonosDownload;
-  const androidZonosBusy = Boolean(androidZonosDl?.active || androidZonosInstalling);
+  const androidQwen3Status = status?.androidQwen3Tts || catalog?.androidQwen3Tts || null;
+  const androidQwen3BaseInstalled = Boolean(
+    androidQwen3Status?.baseInstalled ||
+      androidQwen3Status?.base06bInstalled ||
+      androidQwen3Status?.base17bInstalled
+  );
+  const androidQwen3VoiceDesignInstalled = Boolean(androidQwen3Status?.voiceDesignInstalled);
+  const androidQwen3CustomVoiceInstalled = Boolean(androidQwen3Status?.customVoiceInstalled);
+  const androidQwen3Dl = androidQwen3Status?.activeDownload || null;
+  const androidQwen3Busy = Boolean(androidQwen3Dl?.active || androidQwen3InstallingId);
+
+  const mobileCoreModels = useMemo(() => {
+    const qwen3List = androidQwen3Status?.models || [];
+    const base06 =
+      qwen3List.find((m) => m.id === 'qwen3-tts-0.6b-base') ||
+      androidModels.find((m) => m.id === 'qwen3-tts-0.6b-base') ||
+      null;
+    const base17 =
+      qwen3List.find((m) => m.id === 'qwen3-tts-1.7b-base') ||
+      androidModels.find((m) => m.id === 'qwen3-tts-1.7b-base') ||
+      null;
+    const activeBase = base06?.installed ? base06 : base17?.installed ? base17 : base06;
+    const asrModel =
+      androidModels.find(
+        (m) =>
+          m.id === 'qwen3-asr-0.6b' ||
+          m.id === 'stt-qwen3-asr-0.6b' ||
+          (m.id || '').toLowerCase().includes('qwen3-asr')
+      ) || null;
+    return [
+      {
+        id: 'qwen3-tts-0.6b-base',
+        name: 'Qwen3-TTS 보이스 클로닝',
+        description: '기기 오프라인 목소리 복제',
+        roleTag: '기기 오프라인 목소리 복제',
+        sizeHint: activeBase?.sizeHint || '약 1.0 GB',
+        sizeBytes: activeBase?.sizeBytes || 0,
+        installed: androidQwen3BaseInstalled || Boolean(activeBase?.installed),
+        kind: 'qwen3_tts' as const,
+      },
+      {
+        id: asrModel?.id || 'qwen3-asr-0.6b',
+        name: 'Qwen3-ASR 0.6B 한국어 음성 인식',
+        description: '내 말 받아쓰기',
+        roleTag: '내 말 받아쓰기',
+        sizeHint: asrModel?.sizeHint || '약 520 MB',
+        sizeBytes: asrModel?.sizeBytes || 0,
+        installed: Boolean(asrModel?.installed),
+        kind: 'sherpa_asr' as const,
+      },
+    ];
+  }, [androidQwen3Status, androidModels, androidQwen3BaseInstalled]);
+
+  const visibleMobileInstalledCount = mobileCoreModels.filter((m) => m.installed).length;
+  const androidActiveDownload = androidQwen3Dl?.active
+    ? {
+        phase: androidQwen3Dl.phase || '모델 내려받는 중',
+        percent: androidQwen3Dl.percent ?? 0,
+      }
+    : status?.androidDownload?.active
+      ? {
+          phase: status.androidDownload.phase || '모델 내려받는 중',
+          percent: status.androidDownload.percent ?? 0,
+        }
+      : null;
   const pcInstallStatus = status?.pcInstallStatus || catalog?.pcInstallStatus || null;
   const isDesktopApp = Boolean(status?.isDesktopApp);
 
@@ -1330,7 +1392,7 @@ export const App: React.FC = () => {
         target === 'phone'
           ? usingBasicPreset
             ? 'ondevice_supertonic3_ko'
-            : 'ondevice_zonos3_clone'
+            : 'ondevice_qwen3_tts_clone'
           : 'pc_qwen3_tts_clone';
       await updateRoutingPatch({ ttsProvider: nextProvider });
     }
@@ -1416,6 +1478,7 @@ export const App: React.FC = () => {
     }
     if (
       routing.ttsProvider === 'pc_qwen3_tts_clone' ||
+      routing.ttsProvider === 'ondevice_qwen3_tts_clone' ||
       routing.ttsProvider === 'ondevice_zonos3_clone' ||
       routing.ttsProvider === 'pc_zonos3_clone'
     ) {
@@ -1595,7 +1658,7 @@ export const App: React.FC = () => {
       const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: preferDevice ? 'ondevice_zonos3_clone' : 'pc_qwen3_tts_clone',
+        ttsProvider: preferDevice ? 'ondevice_qwen3_tts_clone' : 'pc_qwen3_tts_clone',
       });
       setStaged(null);
       rawBufferRef.current = null;
@@ -1631,7 +1694,7 @@ export const App: React.FC = () => {
       const preferDevice = isMobileApp ? effectiveExecutionTarget === 'phone' : false;
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: preferDevice ? 'ondevice_zonos3_clone' : 'pc_qwen3_tts_clone',
+        ttsProvider: preferDevice ? 'ondevice_qwen3_tts_clone' : 'pc_qwen3_tts_clone',
       });
       showToast(`"${entry.name}" 목소리를 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -1701,7 +1764,7 @@ export const App: React.FC = () => {
         effectiveExecutionTarget === 'phone'
           ? usingBasicPreset
             ? 'ondevice_supertonic3_ko'
-            : 'ondevice_zonos3_clone'
+            : 'ondevice_qwen3_tts_clone'
           : 'pc_qwen3_tts_clone';
       await updateRoutingPatch({ ttsProvider: syncedProvider });
     }
@@ -1910,59 +1973,33 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleUseBasicSpeaker = async (speakerId: number) => {
-    const provider: RonaVoiceTtsProvider = isMobileApp
-      ? effectiveExecutionTarget === 'phone'
-        ? 'ondevice_supertonic3_ko'
-        : 'pc_supertonic3_ko'
-      : pcConnected
-        ? 'pc_supertonic3_ko'
-        : 'auto_korean_best';
-    try {
-      if (selectedCharacter) {
-        await updateSelectedCharacterProfile({
-          mode: 'preset_voice',
-          customVoiceSpeaker: undefined,
-          customVoiceInstruction: undefined,
-          supertonicSpeakerId: speakerId,
-          sampleLabel: `기본 한국어 목소리 ${speakerId + 1}`,
-        });
-      }
-      await updateRoutingPatch({
-        enabled: true,
-        ttsProvider: provider,
-        supertonicSpeakerId: speakerId,
-      });
-      showToast(`기본 한국어 목소리 ${speakerId + 1}로 변경했습니다.`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '목소리 변경에 실패했습니다.', true);
-    }
-  };
-
-  const handleInstallAndroidZonos = async () => {
+  const handleInstallAndroidQwen3 = async (modelId: string, displayName: string) => {
     if (!window.rona?.voice) return;
-    setAndroidZonosInstalling(true);
+    setAndroidQwen3InstallingId(modelId);
     try {
-      const res = await window.rona.voice.installModel({ target: 'android', modelId: 'zonos3-mini' });
+      const res =
+        typeof window.rona.voice.downloadAndroidQwen3Model === 'function'
+          ? await window.rona.voice.downloadAndroidQwen3Model({ modelId })
+          : await window.rona.voice.installModel({ target: 'android', modelId });
       if (!res.ok && res.error) {
         showToast(res.error, true);
       } else {
-        const optimalPatch = buildOptimalVoiceRoutingPatchForModel('android', 'zonos3-mini');
+        const optimalPatch = buildOptimalVoiceRoutingPatchForModel('android', modelId);
         await updateRoutingPatch(optimalPatch);
-        showToast('ZONOS3-Mini 설치 완료 · 최적 설정이 자동 적용되었습니다');
+        showToast(`${displayName} 설치 완료 · 기기에서 바로 사용할 수 있습니다`);
       }
       await refreshAll(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '모델 설치에 실패했습니다.', true);
     } finally {
-      setAndroidZonosInstalling(false);
+      setAndroidQwen3InstallingId(null);
     }
   };
 
   const handleCancelAndroidInstall = async () => {
     if (!window.rona?.voice) return;
     await window.rona.voice.cancelInstall({ target: 'android' }).catch(() => undefined);
-    setAndroidZonosInstalling(false);
+    setAndroidQwen3InstallingId(null);
     setAndroidInstallingId(null);
     await refreshAll(true);
     showToast('모델 다운로드를 취소했습니다.');
@@ -2090,16 +2127,24 @@ export const App: React.FC = () => {
     });
   }, [elVoices, elFilterTab, elSearchQuery]);
 
+  const createUsesPc = Boolean(pcConnected);
+  const voiceDesignReadyNow = createUsesPc
+    ? pcVoiceDesignInstalled
+    : androidQwen3VoiceDesignInstalled;
+  const customVoiceReadyNow = createUsesPc
+    ? pcCustomVoiceInstalled
+    : androidQwen3CustomVoiceInstalled;
+
   const handleGenerateVoiceDesign = async () => {
     if (!window.rona?.voice?.designVoice) {
       showToast('현재 환경에서는 보이스 디자인을 사용할 수 없습니다.', true);
       return;
     }
-    if (!pcConnected) {
-      showToast('PC 서버를 먼저 연결해 주세요.', true);
+    if (!createUsesPc && !isNativeAndroid) {
+      showToast('PC 서버를 연결하거나 모바일 앱에서 실행해 주세요.', true);
       return;
     }
-    if (!pcVoiceDesignInstalled) {
+    if (!voiceDesignReadyNow) {
       showToast('보이스 디자인 모델을 먼저 설치해 주세요.', true);
       return;
     }
@@ -2177,7 +2222,7 @@ export const App: React.FC = () => {
         sampleRate: 24000,
         promptText: designResult.promptText,
         sourceFileName: `${saveName.replace(/[^a-zA-Z0-9가-힣_-]+/g, '_')}.wav`,
-        syncToPc: true,
+        syncToPc: pcConnected,
       });
       if (!res?.ok) {
         throw new Error(res?.error || '보관함 저장에 실패했습니다.');
@@ -2195,7 +2240,7 @@ export const App: React.FC = () => {
       }
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: 'pc_qwen3_tts_clone',
+        ttsProvider: pcConnected ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       await refreshAll(true);
       showToast(`"${saveName}" 목소리를 보관함에 저장하고 바로 연결했습니다.`);
@@ -2215,11 +2260,11 @@ export const App: React.FC = () => {
       showToast('현재 환경에서는 커스텀 보이스 미리듣기를 사용할 수 없습니다.', true);
       return;
     }
-    if (!pcConnected) {
-      showToast('PC 서버를 먼저 연결해 주세요.', true);
+    if (!createUsesPc && !isNativeAndroid) {
+      showToast('PC 서버를 연결하거나 모바일 앱에서 실행해 주세요.', true);
       return;
     }
-    if (!pcCustomVoiceInstalled) {
+    if (!customVoiceReadyNow) {
       showToast('커스텀 보이스 모델을 먼저 설치해 주세요.', true);
       return;
     }
@@ -2271,7 +2316,7 @@ export const App: React.FC = () => {
       });
       await updateRoutingPatch({
         enabled: true,
-        ttsProvider: 'pc_qwen3_tts_clone',
+        ttsProvider: pcConnected ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       });
       showToast(`${selectedCharacter.name} 캐릭터에 ${customSpeakerId} 커스텀 보이스를 적용했습니다.`);
     } catch (err) {
@@ -2283,11 +2328,9 @@ export const App: React.FC = () => {
 
   const needsVoiceModelInstall = Boolean(
     !showMobileDeviceEnvCard &&
-      ((isMobileApp && effectiveExecutionTarget === 'phone' && !androidZonosInstalled) ||
+      ((isMobileApp && effectiveExecutionTarget === 'phone' && !androidQwen3BaseInstalled) ||
         (effectiveExecutionTarget === 'pc' && pcConnected && !pcQwenBaseInstalled && qwenBaseArtifact))
   );
-
-  const activeSpeakerId = activeProfile.supertonicSpeakerId ?? routing.supertonicSpeakerId ?? 0;
 
   // ==================== REUSABLE SUB-SECTIONS ====================
 
@@ -2628,34 +2671,72 @@ export const App: React.FC = () => {
   const visiblePcInstalledCount = visiblePcModels.filter((m) => m.installed).length;
   const visiblePcTotalCount = visiblePcModels.length > 0 ? visiblePcModels.length : 3;
   const headerSubtitle = pcConnected
-    ? pcQwenBaseInstalled || androidZonosInstalled
+    ? pcQwenBaseInstalled || androidQwen3BaseInstalled
       ? 'PC Qwen3-TTS 1.7B 연결됨 · 오프라인 음성 준비됨'
       : 'PC Qwen3-TTS 1.7B 연결됨 · 핵심 모델 설치 가능'
-    : androidZonosInstalled
-      ? '온디바이스 ZONOS3-Mini 준비됨 · 오프라인 음성 사용 가능'
-      : '보이스 보관함과 PC 음성 모델을 한 화면에서 관리합니다';
+    : androidQwen3BaseInstalled
+      ? '온디바이스 Qwen3-TTS 준비됨 · 오프라인 음성 사용 가능'
+      : '보이스 보관함과 음성 모델을 한 화면에서 관리합니다';
 
+  const activeCreateTarget: 'pc' | 'android' = createUsesPc ? 'pc' : 'android';
   const activeCreateModelId =
-    createMode === 'design' ? 'tts-qwen3-1.7b-voicedesign' : 'tts-qwen3-1.7b-customvoice';
+    activeCreateTarget === 'pc'
+      ? createMode === 'design'
+        ? 'tts-qwen3-1.7b-voicedesign'
+        : 'tts-qwen3-1.7b-customvoice'
+      : createMode === 'design'
+        ? 'qwen3-tts-1.7b-voicedesign'
+        : 'qwen3-tts-1.7b-customvoice';
   const activeCreateModelName =
     createMode === 'design' ? 'Qwen3-TTS 1.7B 보이스 디자인' : 'Qwen3-TTS 1.7B 커스텀 보이스';
   const activeCreateModelReady =
-    createMode === 'design' ? pcVoiceDesignInstalled : pcCustomVoiceInstalled;
+    createMode === 'design' ? voiceDesignReadyNow : customVoiceReadyNow;
   const activeCreateModelBadge =
-    createMode === 'design'
-      ? activeCreateModelReady
-        ? '1.7B-VoiceDesign 준비됨'
-        : '1.7B-VoiceDesign 미설치'
-      : activeCreateModelReady
-        ? '1.7B-CustomVoice 준비됨'
-        : '1.7B-CustomVoice 미설치';
+    activeCreateTarget === 'pc'
+      ? createMode === 'design'
+        ? activeCreateModelReady
+          ? 'PC 1.7B-VoiceDesign 준비됨'
+          : 'PC 1.7B-VoiceDesign 미설치'
+        : activeCreateModelReady
+          ? 'PC 1.7B-CustomVoice 준비됨'
+          : 'PC 1.7B-CustomVoice 미설치'
+      : createMode === 'design'
+        ? activeCreateModelReady
+          ? '기기 VoiceDesign 준비됨'
+          : '기기 VoiceDesign 미설치'
+        : activeCreateModelReady
+          ? '기기 CustomVoice 준비됨'
+          : '기기 CustomVoice 미설치';
   const activeCreateModelInstalling =
-    pcInstallingId === activeCreateModelId ||
-    Boolean(
-      pcInstallStatus?.running &&
-        (pcInstallStatus.artifactId === activeCreateModelId ||
-          pcInstallStatus.artifactId === 'runtime-audiocpp')
-    );
+    activeCreateTarget === 'pc'
+      ? pcInstallingId === activeCreateModelId ||
+        Boolean(
+          pcInstallStatus?.running &&
+            (pcInstallStatus.artifactId === activeCreateModelId ||
+              pcInstallStatus.artifactId === 'runtime-audiocpp')
+        )
+      : androidQwen3InstallingId === activeCreateModelId ||
+        Boolean(androidQwen3Dl?.active && androidQwen3Dl.modelId === activeCreateModelId);
+  const canInstallActiveCreateModel =
+    activeCreateTarget === 'pc' ? Boolean(status?.pcAllowed) : isNativeAndroid;
+  const activeCreateDownloadProgress =
+    activeCreateTarget === 'pc'
+      ? pcInstallStatus?.running
+        ? {
+            label:
+              pcInstallStatus.message ||
+              `${pcInstallStatus.artifactName || activeCreateModelName} 설치 중`,
+            percent: Math.round(pcInstallStatus.percent || 0),
+            onCancel: () => void handleCancelPcInstall(),
+          }
+        : null
+      : androidQwen3Dl?.active
+        ? {
+            label: androidQwen3Dl.phase || `${activeCreateModelName} 내려받는 중`,
+            percent: Math.round(androidQwen3Dl.percent || 0),
+            onCancel: () => void handleCancelAndroidInstall(),
+          }
+        : null;
 
   const renderLivePreviewPanel = () => (
     <section
@@ -3039,7 +3120,7 @@ export const App: React.FC = () => {
                         <h2 className="text-[15px] font-bold text-[var(--kora-text)]">내 보이스 보관함</h2>
                         <p className="text-[12px] mt-0.5 text-[var(--kora-text-muted)]">
                           {showMobileDeviceEnvCard
-                            ? '등록된 목소리를 온디바이스 ZONOS3-Mini가 캐릭터 대사로 복제합니다.'
+                            ? '등록된 목소리를 온디바이스 Qwen3-TTS가 캐릭터 대사로 복제합니다.'
                             : '등록된 목소리를 Qwen3-TTS 1.7B가 캐릭터 대사로 복제합니다.'}
                         </p>
                       </div>
@@ -3200,6 +3281,7 @@ export const App: React.FC = () => {
                           const isUsed =
                             (activeProfile.mode === 'cloned_voice' ||
                               routing.ttsProvider === 'pc_qwen3_tts_clone' ||
+                              routing.ttsProvider === 'ondevice_qwen3_tts_clone' ||
                               routing.ttsProvider === 'ondevice_zonos3_clone' ||
                               routing.ttsProvider === 'pc_zonos3_clone') &&
                             activeProfile.mode !== 'custom_voice' &&
@@ -3368,7 +3450,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                {/* RIGHT CARD: PC 음성 모델 관리 (핵심 3종 + 실행 엔진 숨김) OR 모바일 온디바이스 ZONOS3-Mini */}
+                {/* RIGHT CARD: PC 음성 모델 관리 (핵심 3종) OR 모바일 이 폰 음성 모델 관리 (핵심 2종) */}
                 {showMobileDeviceEnvCard ? (
                   <div
                     data-testid="voice-studio-device-env-card"
@@ -3376,34 +3458,34 @@ export const App: React.FC = () => {
                     className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4 min-w-0"
                   >
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h2 className="text-[15px] font-bold text-[var(--kora-text)] truncate">
                             이 폰 음성 모델 관리
                           </h2>
-                          <p className="text-[12px] mt-0.5 text-[var(--kora-text-muted)]">
-                            {androidZonosInstalled
-                              ? '오프라인 ZONOS3-Mini 목소리 복제 모델이 준비되었습니다.'
-                              : 'ZONOS3-Mini 모델을 설치하면 오프라인에서도 바로 목소리를 복제합니다.'}
+                          <p className="text-[12px] mt-0.5 tabular-nums text-[var(--kora-text-muted)]">
+                            설치됨 {visibleMobileInstalledCount} / {mobileCoreModels.length} · 핵심 모델만 표시
                           </p>
                         </div>
                         <span
                           className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 ${
-                            androidZonosInstalled
+                            androidQwen3BaseInstalled
                               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                               : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
                           }`}
                         >
-                          {androidZonosInstalled ? '준비됨' : '설치 필요'}
+                          {androidQwen3BaseInstalled ? '준비됨' : '설치 필요'}
                         </span>
                       </div>
 
-                      {androidZonosBusy && (
+                      {androidActiveDownload && (
                         <div className="kora-surface-tile rounded-xl p-3 space-y-1.5">
                           <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)]">
-                            <span className="truncate">{androidZonosDl?.phase || '모델 내려받는 중'}</span>
+                            <span className="truncate">{androidActiveDownload.phase}</span>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="tabular-nums">{Math.round(androidZonosDl?.percent ?? 0)}%</span>
+                              <span className="tabular-nums">
+                                {Math.round(androidActiveDownload.percent)}%
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => void handleCancelAndroidInstall()}
@@ -3416,62 +3498,26 @@ export const App: React.FC = () => {
                           <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                             <div
                               className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-300"
-                              style={{ width: `${Math.max(4, Math.min(100, Math.round(androidZonosDl?.percent ?? 4)))}%` }}
+                              style={{
+                                width: `${Math.max(4, Math.min(100, Math.round(androidActiveDownload.percent || 4)))}%`,
+                              }}
                             />
                           </div>
                         </div>
                       )}
 
-                      <div className="space-y-2.5">
-                        {/* Android ZONOS3-Mini Row */}
-                        <div className="kora-surface-tile rounded-xl p-3 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <HardDrive className="w-3.5 h-3.5 text-[var(--kora-text-muted)] shrink-0" />
-                              <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
-                                ZONOS3-Mini 보이스 클로닝
-                              </span>
-                            </div>
-                            <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5">
-                              기기 오프라인 목소리 복제 · 약 540 MB
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {androidZonosInstalled ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDeleteVoiceModelTarget({
-                                    target: 'android',
-                                    id: 'zonos3-mini',
-                                    name: 'ZONOS3-Mini',
-                                    sizeLabel: '약 540 MB',
-                                  })
-                                }
-                                className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                              >
-                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>삭제</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={androidZonosBusy}
-                                onClick={() => void handleInstallAndroidZonos()}
-                                className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-[12px] font-semibold whitespace-nowrap disabled:opacity-50"
-                              >
-                                {androidZonosBusy ? '받는 중' : '받기'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Android Sherpa Models */}
-                        {androidModels.map((m) => {
-                          const busy = androidInstallingId === m.id;
+                      <div id="mobileModelList" className="space-y-2.5">
+                        {mobileCoreModels.map((m) => {
+                          const isQwen3 = m.kind === 'qwen3_tts';
+                          const busy = isQwen3
+                            ? androidQwen3Busy &&
+                              (!androidQwen3InstallingId || androidQwen3InstallingId === m.id)
+                            : androidInstallingId === m.id;
+                          const sizeLabel = formatBytesHuman(m.sizeBytes) || m.sizeHint;
                           return (
                             <div
                               key={m.id}
+                              data-testid={`mobile-core-model-${m.id}`}
                               className="kora-surface-tile rounded-xl p-3 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
@@ -3482,8 +3528,8 @@ export const App: React.FC = () => {
                                   </span>
                                 </div>
                                 <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
-                                  {describeVoiceModelGuide(m).roleTag}
-                                  {m.sizeHint ? ` · ${m.sizeHint}` : ''}
+                                  {m.roleTag}
+                                  {sizeLabel ? ` · ${sizeLabel}` : ''}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -3495,7 +3541,7 @@ export const App: React.FC = () => {
                                         target: 'android',
                                         id: m.id,
                                         name: m.name,
-                                        sizeLabel: formatBytesHuman(m.sizeBytes) || m.sizeHint,
+                                        sizeLabel,
                                       })
                                     }
                                     className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
@@ -3506,11 +3552,20 @@ export const App: React.FC = () => {
                                 ) : (
                                   <button
                                     type="button"
-                                    disabled={busy}
-                                    onClick={() => void handleInstallAndroidBasic(m.id, m.name)}
-                                    className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-[12px] font-semibold whitespace-nowrap disabled:opacity-50"
+                                    disabled={busy || Boolean(androidActiveDownload)}
+                                    onClick={() =>
+                                      isQwen3
+                                        ? void handleInstallAndroidQwen3(m.id, m.name)
+                                        : void handleInstallAndroidBasic(m.id, m.name)
+                                    }
+                                    className="min-h-[42px] px-3 rounded-xl kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
                                   >
-                                    {busy ? '받는 중' : '받기'}
+                                    {busy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{busy ? '받는 중' : '받기'}</span>
                                   </button>
                                 )}
                               </div>
@@ -3522,10 +3577,10 @@ export const App: React.FC = () => {
 
                     <div className="kora-surface-tile rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                       <span className="text-[12px] truncate text-[var(--kora-text-secondary)]">
-                        안드로이드 온디바이스 ZONOS3-Mini · 오프라인 지원
+                        필수 실행 엔진 자동 관리됨 · 목록 숨김
                       </span>
                       <span className="text-[12px] font-semibold whitespace-nowrap text-[var(--kora-accent-text)]">
-                        {androidZonosInstalled ? '준비됨' : '대기'}
+                        준비됨
                       </span>
                     </div>
                   </div>
@@ -3691,56 +3746,6 @@ export const App: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              {/* Android Mobile Only: Collapsible Basic Korean Speakers (10 presets) */}
-              {showMobileDeviceEnvCard && (
-                <section className="kora-glass-card rounded-2xl overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setBasicSpeakersOpen((v) => !v)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left min-h-[48px]"
-                  >
-                    <div>
-                      <p className="text-[14px] font-semibold text-[var(--kora-text)]">기본 한국어 목소리</p>
-                      <p className="text-[12px] text-[var(--kora-text-muted)]">
-                        별도 파일 없이 바로 쓰는 기본 한국어 목소리 10종
-                      </p>
-                    </div>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[var(--kora-text-muted)] transition-transform ${
-                        basicSpeakersOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                  {basicSpeakersOpen && (
-                    <div className="px-4 pb-4 pt-2 border-t border-[var(--kora-border)]">
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        {SPEAKER_OPTIONS.map((sp) => {
-                          const active =
-                            (activeProfile.mode === 'preset_voice' ||
-                              routing.ttsProvider === 'ondevice_supertonic3_ko') &&
-                            activeSpeakerId === sp.id;
-                          return (
-                            <button
-                              key={sp.id}
-                              type="button"
-                              onClick={() => void handleUseBasicSpeaker(sp.id)}
-                              className={`min-h-[42px] px-3 rounded-xl border text-[12px] font-medium flex items-center justify-between gap-1 whitespace-nowrap ${
-                                active
-                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                                  : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)]'
-                              }`}
-                            >
-                              <span className="truncate">{sp.label}</span>
-                              {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              )}
 
               {/* Character Voice Assignment Panel */}
               {characters.length > 0 && (
@@ -3998,12 +4003,12 @@ export const App: React.FC = () => {
             </section>
           )}
 
-          {/* ==================== TAB 2: 보이스 제작 (프리셋 없음 · 모바일 겹침 해소) ==================== */}
+          {/* ==================== TAB 2: 보이스 제작 (모바일 단독 지원 · 세로 여백 압축) ==================== */}
           {mainTab === 'voice_create' && (
-            <section id="panel-voice_create" className="space-y-4">
-              {/* Mode Switch Bar (flex-col lg:flex-row for zero overlap on mobile) */}
-              <div className="kora-glass-card rounded-2xl p-3 space-y-2.5">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <section id="panel-voice_create" className="space-y-3 sm:space-y-4">
+              {/* Compact Mode Switch Bar */}
+              <div className="kora-glass-card rounded-2xl p-2.5 sm:p-3 space-y-2">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
                   <div
                     className="kora-surface-tile rounded-xl p-1 grid grid-cols-2 gap-1 w-full lg:w-80 shrink-0"
                     role="tablist"
@@ -4037,14 +4042,15 @@ export const App: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 min-w-0 flex-1">
-                    <p className="text-[12px] text-[var(--kora-text-muted)] min-w-0">
+                  <div className="flex items-center justify-between lg:justify-end gap-2 min-w-0 flex-1">
+                    <p className="hidden sm:block text-[12px] text-[var(--kora-text-muted)] truncate min-w-0">
                       {createMode === 'design'
                         ? '글로 원하는 목소리를 묘사해 새 캐릭터 샘플을 직접 만듭니다.'
                         : '참조 녹음 없이 기본 화자 9종과 감정 지시문으로 대사를 합성합니다.'}
                     </p>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
                       <span
+                        data-testid="voice-create-model-badge"
                         className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 ${
                           activeCreateModelReady
                             ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
@@ -4053,12 +4059,19 @@ export const App: React.FC = () => {
                       >
                         {activeCreateModelBadge}
                       </span>
-                      {!activeCreateModelReady && status?.pcAllowed && (
+                      {!activeCreateModelReady && canInstallActiveCreateModel && (
                         <button
                           type="button"
-                          disabled={Boolean(pcInstallStatus?.running) || activeCreateModelInstalling}
+                          data-testid="voice-create-install-btn"
+                          disabled={
+                            activeCreateTarget === 'pc'
+                              ? Boolean(pcInstallStatus?.running) || activeCreateModelInstalling
+                              : Boolean(androidActiveDownload) || activeCreateModelInstalling
+                          }
                           onClick={() =>
-                            void handleInstallPcArtifact(activeCreateModelId, activeCreateModelName)
+                            activeCreateTarget === 'pc'
+                              ? void handleInstallPcArtifact(activeCreateModelId, activeCreateModelName)
+                              : void handleInstallAndroidQwen3(activeCreateModelId, activeCreateModelName)
                           }
                           className="min-h-[42px] px-3.5 rounded-xl kora-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
                         >
@@ -4067,26 +4080,26 @@ export const App: React.FC = () => {
                           ) : (
                             <Download className="w-3.5 h-3.5" />
                           )}
-                          <span>받기</span>
+                          <span>{activeCreateModelInstalling ? '받는 중' : '받기'}</span>
                         </button>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {pcInstallStatus?.running && (
+                {activeCreateDownloadProgress && (
                   <div className="rounded-xl border border-[var(--kora-accent)]/35 bg-[var(--kora-accent-soft)] p-2.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="font-semibold text-[var(--kora-accent-text)] truncate">
-                        {pcInstallStatus.message || `${pcInstallStatus.artifactName || activeCreateModelName} 설치 중`}
+                        {activeCreateDownloadProgress.label}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="font-semibold tabular-nums text-[var(--kora-accent-text)]">
-                          {Math.round(pcInstallStatus.percent || 0)}%
+                          {activeCreateDownloadProgress.percent}%
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handleCancelPcInstall()}
+                          onClick={activeCreateDownloadProgress.onCancel}
                           className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-500 text-[12px] font-semibold whitespace-nowrap"
                         >
                           취소
@@ -4097,7 +4110,7 @@ export const App: React.FC = () => {
                       <div
                         className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-300"
                         style={{
-                          width: `${Math.max(4, Math.min(100, Math.round(pcInstallStatus.percent || 4)))}%`,
+                          width: `${Math.max(4, Math.min(100, activeCreateDownloadProgress.percent || 4))}%`,
                         }}
                       />
                     </div>
@@ -4105,11 +4118,11 @@ export const App: React.FC = () => {
                 )}
               </div>
 
-              {/* MODE A: 보이스 디자인 (프리셋 없음, 2열 items-stretch) */}
+              {/* MODE A: 보이스 디자인 (모바일 컴팩트 여백 + 2열 items-stretch) */}
               {createMode === 'design' && (
-                <div id="subpanel-design" className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-                  <div className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4">
-                    <div className="space-y-3.5">
+                <div id="subpanel-design" className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4 items-stretch">
+                  <div className="kora-glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 sm:gap-4">
+                    <div className="space-y-2.5 sm:space-y-3.5">
                       <div className="space-y-1.5">
                         <label
                           htmlFor="voice-design-description"
@@ -4119,11 +4132,11 @@ export const App: React.FC = () => {
                         </label>
                         <textarea
                           id="voice-design-description"
-                          rows={3}
+                          rows={2}
                           value={designDescription}
                           onChange={(e) => setDesignDescription(e.target.value)}
                           placeholder="예: 따뜻하고 차분한 20대 여성 목소리, 부드러운 말투"
-                          className="kora-input w-full px-3.5 py-2.5 rounded-xl text-[13px] resize-none leading-relaxed"
+                          className="kora-input w-full min-h-[68px] sm:min-h-[84px] px-3.5 py-2.5 rounded-xl text-[13px] resize-none leading-relaxed"
                         />
                       </div>
 
@@ -4171,7 +4184,7 @@ export const App: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={designBusy || !pcConnected || !pcVoiceDesignInstalled}
+                      disabled={designBusy || !voiceDesignReadyNow}
                       onClick={() => void handleGenerateVoiceDesign()}
                       className="kora-btn-primary w-full min-h-[44px] rounded-xl px-4 text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
                     >
@@ -4180,8 +4193,8 @@ export const App: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4">
-                    <div className="space-y-3.5">
+                  <div className="kora-glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 sm:gap-4">
+                    <div className="space-y-2.5 sm:space-y-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <h2 className="text-[15px] font-bold text-[var(--kora-text)]">생성 결과 미리듣기</h2>
@@ -4202,7 +4215,7 @@ export const App: React.FC = () => {
                         </span>
                       </div>
 
-                      <div className="kora-surface-tile rounded-2xl p-4 space-y-3">
+                      <div className="kora-surface-tile rounded-2xl p-3 sm:p-4 space-y-2.5 sm:space-y-3">
                         <div className="flex items-center justify-between gap-3">
                           <button
                             type="button"
@@ -4254,7 +4267,7 @@ export const App: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={designBusy || !pcConnected || !pcVoiceDesignInstalled}
+                        disabled={designBusy || !voiceDesignReadyNow}
                         onClick={() => void handleGenerateVoiceDesign()}
                         className="kora-btn-glass min-h-[44px] rounded-xl px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                       >
@@ -4279,11 +4292,11 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* MODE B: 커스텀 보이스 (프리셋 없음, 9종 화자 행 우선 Grid + 감정 지시 + 미리듣기/캐릭터 적용) */}
+              {/* MODE B: 커스텀 보이스 (모바일 컴팩트 여백 + 9종 화자 행 우선 Grid + 미리듣기/캐릭터 적용) */}
               {createMode === 'custom' && (
-                <div id="subpanel-custom" className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-                  <div className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4">
-                    <div className="space-y-3">
+                <div id="subpanel-custom" className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4 items-stretch">
+                  <div className="kora-glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 sm:gap-4">
+                    <div className="space-y-2.5 sm:space-y-3">
                       <div>
                         <h2 className="text-[15px] font-bold text-[var(--kora-text)]">기본 화자 선택 · 9종</h2>
                         <p className="text-[12px] mt-0.5 text-[var(--kora-text-muted)]">
@@ -4300,7 +4313,7 @@ export const App: React.FC = () => {
                               type="button"
                               aria-pressed={selected}
                               onClick={() => setCustomSpeakerId(sp.id)}
-                              className={`min-h-[58px] px-3 py-2 rounded-xl border text-left transition-colors flex flex-col justify-center gap-0.5 ${
+                              className={`min-h-[52px] sm:min-h-[58px] px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border text-left transition-colors flex flex-col justify-center gap-0.5 ${
                                 selected
                                   ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
                                   : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] hover:border-[var(--kora-border-strong)]'
@@ -4330,8 +4343,8 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4">
-                    <div className="space-y-3.5">
+                  <div className="kora-glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 sm:gap-4">
+                    <div className="space-y-2.5 sm:space-y-3.5">
                       <div className="space-y-1.5">
                         <label
                           htmlFor="custom-voice-instruction"
@@ -4358,11 +4371,11 @@ export const App: React.FC = () => {
                         </label>
                         <textarea
                           id="custom-voice-preview-text"
-                          rows={3}
+                          rows={2}
                           value={customPreviewText}
                           onChange={(e) => setCustomPreviewText(e.target.value)}
                           placeholder="선택한 화자로 읽어볼 한국어 대사를 입력해 주세요"
-                          className="kora-input w-full px-3.5 py-2.5 rounded-xl text-[13px] resize-none leading-relaxed"
+                          className="kora-input w-full min-h-[68px] sm:min-h-[84px] px-3.5 py-2.5 rounded-xl text-[13px] resize-none leading-relaxed"
                         />
                       </div>
                     </div>
@@ -4370,7 +4383,7 @@ export const App: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={customPreviewBusy || !pcConnected || !pcCustomVoiceInstalled}
+                        disabled={customPreviewBusy || !customVoiceReadyNow}
                         onClick={() => void handlePreviewCustomVoice()}
                         className="kora-btn-glass min-h-[44px] rounded-xl px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                       >
