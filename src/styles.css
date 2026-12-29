@@ -165,7 +165,8 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-.kora-surface {
+.kora-surface,
+.kora-glass-card {
   background-color: var(--kora-surface-1);
   border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
@@ -174,13 +175,15 @@ select {
 }
 
 @media (max-width: 768px) {
-  .kora-surface {
+  .kora-surface,
+  .kora-glass-card {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 }
 
-.kora-glass-tile {
+.kora-glass-tile,
+.kora-surface-tile {
   background-color: var(--kora-surface-2);
   border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight);
