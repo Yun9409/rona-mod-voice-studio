@@ -590,6 +590,10 @@ const DEFAULT_ROUTING: RonaVoiceRoutingConfig = {
   elevenLabsVoiceId: '',
   elevenLabsVoiceName: '',
   elevenLabsModelId: 'eleven_flash_v2_5',
+  defaultClonedVoiceBankId: '',
+  defaultClonedLocalVoiceBlobId: '',
+  defaultClonedVoiceName: '',
+  defaultClonedPromptText: '',
 };
 
 interface VoiceEmotionTestChip {
@@ -722,6 +726,8 @@ export const App: React.FC = () => {
   const [characters, setCharacters] = useState<RonaVoiceCharacterItem[]>([]);
   latestCharactersRef.current = characters;
   const [selectedCharId, setSelectedCharId] = useState<string>('');
+  const userManuallySelectedCharRef = useRef(false);
+  const activeChatCharIdRef = useRef<string>('');
 
   // Staging state for upload & trim
   const [staged, setStaged] = useState<ConditionedReferenceAudio | null>(null);
@@ -826,7 +832,7 @@ export const App: React.FC = () => {
     setCustomPlaying(false);
   }, []);
 
-  const syncTheme = useCallback(async () => {
+  const syncTheme = useCallback(async (): Promise<string> => {
     try {
       const [info, activeChat] = await Promise.all([
         window.rona?.info?.get?.().catch(() => null),
@@ -846,10 +852,17 @@ export const App: React.FC = () => {
         } catch {}
       }
       const lp = info?.launchPayload as { characterId?: string } | undefined;
-      const activeId = lp?.characterId || activeChat?.characterId || '';
-      if (activeId) setSelectedCharId(activeId);
+      const activeId = (lp?.characterId || activeChat?.characterId || '').trim();
+      if (activeId) {
+        activeChatCharIdRef.current = activeId;
+        if (!userManuallySelectedCharRef.current) {
+          setSelectedCharId(activeId);
+        }
+      }
+      return activeId;
     } catch {
       /* standalone preview */
+      return '';
     }
   }, []);
 
@@ -903,19 +916,20 @@ export const App: React.FC = () => {
     [elApiKey, routing.elevenLabsApiKey, showToast]
   );
 
-  const refreshAll = useCallback(async (quiet = false) => {
+  const refreshAll = useCallback(async (quiet = false, preferredCharId = '') => {
     if (!window.rona?.voice) {
       setLoading(false);
       return;
     }
     if (!quiet) setLoading(true);
     try {
-      const [st, cat, bank, rt, chars] = await Promise.all([
+      const [st, cat, bank, rt, chars, activeChat] = await Promise.all([
         window.rona.voice.getStatus().catch(() => null),
         window.rona.voice.getCatalog().catch(() => null),
         window.rona.voice.listVoiceBank().catch(() => null),
         window.rona.voice.getRouting().catch(() => null),
         window.rona.voice.listCharacters().catch(() => [] as RonaVoiceCharacterItem[]),
+        window.rona?.characters?.getActiveChat?.().catch(() => null),
       ]);
       if (st) {
         setStatus(st);
@@ -983,7 +997,25 @@ export const App: React.FC = () => {
       if (Array.isArray(chars)) {
         latestCharactersRef.current = chars;
         setCharacters(chars);
-        setSelectedCharId((prev) => (prev && chars.some((c) => c.id === prev) ? prev : chars[0]?.id || ''));
+        const liveActiveChatId = (activeChat?.characterId || '').trim();
+        if (liveActiveChatId) {
+          activeChatCharIdRef.current = liveActiveChatId;
+        }
+        const preferredActiveId =
+          (preferredCharId && chars.some((c) => c.id === preferredCharId) ? preferredCharId : '') ||
+          (liveActiveChatId && chars.some((c) => c.id === liveActiveChatId) ? liveActiveChatId : '') ||
+          (activeChatCharIdRef.current && chars.some((c) => c.id === activeChatCharIdRef.current)
+            ? activeChatCharIdRef.current
+            : '');
+        setSelectedCharId((prev) => {
+          if (userManuallySelectedCharRef.current && prev && chars.some((c) => c.id === prev)) {
+            return prev;
+          }
+          if (preferredActiveId) {
+            return preferredActiveId;
+          }
+          return prev && chars.some((c) => c.id === prev) ? prev : chars[0]?.id || '';
+        });
       }
     } finally {
       if (!quiet) setLoading(false);
@@ -991,7 +1023,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void syncTheme();
+    let cancelled = false;
     const unsubTheme = window.rona?.ui?.onThemeChange?.((theme, palette) => {
       const isDark = theme === 'dark';
       document.documentElement.classList.toggle('dark', isDark);
@@ -1005,8 +1037,13 @@ export const App: React.FC = () => {
         } catch {}
       }
     });
-    void refreshAll();
+    void (async () => {
+      const initialActiveCharId = await syncTheme();
+      if (cancelled) return;
+      await refreshAll(false, initialActiveCharId);
+    })();
     return () => {
+      cancelled = true;
       unsubTheme?.();
     };
   }, [syncTheme, refreshAll]);
@@ -1917,6 +1954,10 @@ export const App: React.FC = () => {
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: resolvePreferredCloneTtsProvider(usePc),
+        defaultClonedVoiceBankId: res.pcVoiceId || '',
+        defaultClonedLocalVoiceBlobId: res.localId || '',
+        defaultClonedVoiceName: res.entry?.name || displayName,
+        defaultClonedPromptText: res.entry?.promptText || '',
       });
       setStaged(null);
       rawBufferRef.current = null;
@@ -1994,6 +2035,10 @@ export const App: React.FC = () => {
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: resolvePreferredCloneTtsProvider(usePc),
+        defaultClonedVoiceBankId: resolvedPcId || '',
+        defaultClonedLocalVoiceBlobId: resolvedLocalId || '',
+        defaultClonedVoiceName: entry.name || '',
+        defaultClonedPromptText: entry.promptText || '',
       });
       showToast(`"${entry.name}" 목소리를 사용하도록 설정했습니다.`);
     } catch (err) {
@@ -2173,6 +2218,13 @@ export const App: React.FC = () => {
       if (selectedCharacter && activeProfile.localVoiceBlobId === entry.id && res.pcVoiceId) {
         await updateSelectedCharacterProfile({ mode: 'cloned_voice', voiceBankId: res.pcVoiceId });
       }
+      if (
+        res.pcVoiceId &&
+        (routing.defaultClonedLocalVoiceBlobId === entry.id ||
+          routing.defaultClonedVoiceBankId === entry.id)
+      ) {
+        await updateRoutingPatch({ defaultClonedVoiceBankId: res.pcVoiceId });
+      }
       await refreshAll(true);
       showToast(`"${entry.name}" 목소리를 PC로 보냈습니다.`);
     } catch (err) {
@@ -2291,6 +2343,29 @@ export const App: React.FC = () => {
             window.rona.voice.updateCharacterVoice(id, profile).catch(() => undefined)
           )
         );
+      }
+
+      const defaultMatchesPc = Boolean(
+        routing.defaultClonedVoiceBankId &&
+          (routing.defaultClonedVoiceBankId === entry.id ||
+            (deletedPcId && routing.defaultClonedVoiceBankId === deletedPcId))
+      );
+      const defaultMatchesLocal = Boolean(
+        routing.defaultClonedLocalVoiceBlobId &&
+          (routing.defaultClonedLocalVoiceBlobId === entry.id ||
+            (deletedLocalId && routing.defaultClonedLocalVoiceBlobId === deletedLocalId))
+      );
+      if (defaultMatchesPc || defaultMatchesLocal) {
+        const nextDefaultPc = clearBoth || defaultMatchesPc ? '' : routing.defaultClonedVoiceBankId || '';
+        const nextDefaultLocal =
+          clearBoth || defaultMatchesLocal ? '' : routing.defaultClonedLocalVoiceBlobId || '';
+        await updateRoutingPatch({
+          defaultClonedVoiceBankId: nextDefaultPc,
+          defaultClonedLocalVoiceBlobId: nextDefaultLocal,
+          ...(!nextDefaultPc && !nextDefaultLocal
+            ? { defaultClonedVoiceName: '', defaultClonedPromptText: '' }
+            : {}),
+        });
       }
 
       setDeleteVoiceTarget(null);
@@ -2729,6 +2804,10 @@ export const App: React.FC = () => {
       await updateRoutingPatch({
         enabled: true,
         ttsProvider: resolvePreferredCloneTtsProvider(usePc),
+        defaultClonedVoiceBankId: res.pcVoiceId || '',
+        defaultClonedLocalVoiceBlobId: res.localId || '',
+        defaultClonedVoiceName: res.entry?.name || saveName,
+        defaultClonedPromptText: designResult.promptText || res.entry?.promptText || '',
       });
       await refreshAll(true);
       showToast(`"${saveName}" 목소리를 보관함에 저장하고 바로 연결했습니다.`);
@@ -3529,7 +3608,10 @@ export const App: React.FC = () => {
                 {characters.length > 0 && (
                   <select
                     value={selectedCharacter?.id || ''}
-                    onChange={(e) => setSelectedCharId(e.target.value)}
+                    onChange={(e) => {
+                userManuallySelectedCharRef.current = true;
+                setSelectedCharId(e.target.value);
+              }}
                     aria-label="적용 캐릭터 선택"
                     className="kora-input min-h-[42px] px-3 rounded-xl text-[13px] font-medium max-w-[150px] sm:max-w-[190px]"
                   >
@@ -4456,7 +4538,10 @@ export const App: React.FC = () => {
                         <button
                           key={ch.id}
                           type="button"
-                          onClick={() => setSelectedCharId(ch.id)}
+                          onClick={() => {
+                        userManuallySelectedCharRef.current = true;
+                        setSelectedCharId(ch.id);
+                      }}
                           className={`p-2.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 min-w-0 ${
                             active
                               ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'

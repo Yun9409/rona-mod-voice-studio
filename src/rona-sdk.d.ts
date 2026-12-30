@@ -1467,6 +1467,10 @@ export interface RonaVoiceRoutingConfig {
   elevenLabsStability?: number;
   elevenLabsSimilarityBoost?: number;
   elevenLabsStyle?: number;
+  defaultClonedVoiceBankId?: string;
+  defaultClonedLocalVoiceBlobId?: string;
+  defaultClonedVoiceName?: string;
+  defaultClonedPromptText?: string;
 }
 
 export interface RonaElevenLabsModelInfo {
