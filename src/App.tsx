@@ -1614,7 +1614,7 @@ export const App: React.FC = () => {
     if (isElevenLabsActive) {
       showToast(
         target === 'phone'
-          ? '현재 일레븐랩스 외부 보이스를 사용 중입니다. 기본 생성 위치만 이 폰으로 저장했습니다.'
+          ? '현재 일레븐랩스 외부 보이스를 사용 중입니다. 기본 생성 위치만 기기로 저장했습니다.'
           : '현재 일레븐랩스 외부 보이스를 사용 중입니다. 기본 생성 위치만 연결된 PC로 저장했습니다.'
       );
       return;
@@ -1640,7 +1640,7 @@ export const App: React.FC = () => {
     await updateRoutingPatch({ ttsProvider: nextProvider });
     showToast(
       target === 'phone'
-        ? '이 폰에서 목소리를 생성하도록 변경했습니다.'
+        ? '기기에서 목소리를 생성하도록 변경했습니다.'
         : '연결된 PC에서 목소리를 생성하도록 변경했습니다.'
     );
   };
@@ -2081,12 +2081,23 @@ export const App: React.FC = () => {
     }
     stopOriginalAudio();
     persistPreviewSample(sampleText);
+    const shouldAutoSyncVoiceProvider =
+      routing.ttsProvider === 'auto_korean_best' ||
+      (effectiveExecutionTarget === 'phone' &&
+        routing.ttsProvider === 'ondevice_qwen3_tts_clone' &&
+        !androidQwen3BaseInstalled &&
+        androidVoxCpm2Installed) ||
+      (effectiveExecutionTarget === 'pc' &&
+        routing.ttsProvider === 'pc_qwen3_tts_clone' &&
+        !pcQwenBaseInstalled &&
+        pcVoxCpm2Installed);
     if (
       isMobileApp &&
       activeProfile.mode !== 'elevenlabs_direct' &&
-      routing.ttsProvider === 'auto_korean_best'
+      shouldAutoSyncVoiceProvider
     ) {
-      const usingBasicPreset = activeProfile.mode === 'preset_voice';
+      const usingBasicPreset =
+        routing.ttsProvider === 'auto_korean_best' && activeProfile.mode === 'preset_voice';
       const syncedProvider: RonaVoiceTtsProvider =
         effectiveExecutionTarget === 'phone'
           ? resolvePreferredCloneTtsProvider(false)
@@ -3222,10 +3233,10 @@ export const App: React.FC = () => {
   const headerSubtitle =
     effectiveExecutionTarget === 'phone'
       ? androidVoxCpm2Installed && routing.ttsProvider === 'ondevice_voxcpm2_tts'
-        ? '이 폰 온디바이스 VoxCPM2 준비됨 · 48kHz 오프라인 음성 사용 가능'
+        ? '기기 온디바이스 VoxCPM2 준비됨 · 48kHz 오프라인 음성 사용 가능'
         : androidVoxCpm2Installed || androidQwen3BaseInstalled
-          ? '이 폰 온디바이스 음성 엔진 준비됨 · 오프라인 음성 사용 가능'
-          : '이 폰에서 목소리 생성 선택됨 · 온디바이스 모델 설치 가능'
+          ? '기기 온디바이스 음성 엔진 준비됨 · 오프라인 음성 사용 가능'
+          : '기기에서 목소리 생성 선택됨 · 온디바이스 모델 설치 가능'
       : pcConnected
         ? pcVoxCpm2Installed && routing.ttsProvider === 'pc_voxcpm2_tts'
           ? 'PC VoxCPM2 연결됨 · 48kHz 자연 음성 준비됨'
@@ -3591,7 +3602,7 @@ export const App: React.FC = () => {
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-[15px] font-bold text-[var(--kora-text)]">목소리 생성 위치</h2>
                     <span className="px-2.5 py-1 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap">
-                      {effectiveExecutionTarget === 'phone' ? '이 폰에서 생성 중' : '연결된 PC에서 생성 중'}
+                      {effectiveExecutionTarget === 'phone' ? '기기에서 생성 중' : '연결된 PC에서 생성 중'}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3609,7 +3620,7 @@ export const App: React.FC = () => {
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[var(--kora-text)] whitespace-nowrap">
                           <Smartphone className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                          <span>이 폰에서 생성</span>
+                          <span>기기에서 생성</span>
                         </span>
                         {effectiveExecutionTarget === 'phone' && (
                           <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold whitespace-nowrap shrink-0">
@@ -4066,18 +4077,18 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                {/* RIGHT CARD: PC 음성 모델 관리 (핵심 3종) OR 모바일 이 폰 음성 모델 관리 (핵심 2종) */}
+                {/* RIGHT CARD: PC 음성 모델 관리 (핵심 3종) OR 모바일 기기 음성 모델 관리 (핵심 2종) */}
                 {showMobileDeviceEnvCard ? (
                   <div
                     data-testid="voice-studio-device-env-card"
-                    aria-label="이 폰 온디바이스 음성 모델 상태"
+                    aria-label="기기 온디바이스 음성 모델 상태"
                     className="kora-glass-card rounded-2xl p-4 flex flex-col justify-between gap-4 min-w-0"
                   >
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h2 className="text-[15px] font-bold text-[var(--kora-text)] truncate">
-                            이 폰 음성 모델 관리
+                            기기 음성 모델 관리
                           </h2>
                           <p className="text-[12px] mt-0.5 tabular-nums text-[var(--kora-text-muted)]">
                             설치됨 {visibleMobileInstalledCount} / {mobileCoreModels.length} · 핵심 모델만 표시
